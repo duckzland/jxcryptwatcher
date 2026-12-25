@@ -87,12 +87,11 @@ func (l *dialogContentLayout) Layout(objects []fyne.CanvasObject, size fyne.Size
 	}
 
 	// Main content
-	contentTargetSize := fyne.NewSize(w+l.padding-4, ch)
+	contentTargetSize := fyne.NewSize(w+l.padding-6, ch)
 	contentTargetPos := fyne.NewPos(x, y)
 
 	if l.content.Size() != contentTargetSize {
 		l.content.Resize(contentTargetSize)
-		l.form.Resize(fyne.NewSize(contentTargetSize.Width-12, l.form.Size().Height))
 	}
 
 	if l.content.Position() != contentTargetPos {

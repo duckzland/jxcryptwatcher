@@ -19,7 +19,7 @@ func (l *dialogFormLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 
 	formSize := l.form.MinSize()
-	formTargetSize := fyne.NewSize(size.Width, formSize.Height)
+	formTargetSize := fyne.NewSize(size.Width-10, formSize.Height)
 	formTargetPos := fyne.NewPos(0, 0)
 
 	if formSize != l.cSize {
