@@ -64,11 +64,11 @@ func (g *panelGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	sw := size.Width - 10
 
 	// Battling scrollbar, detect if we have scrollbar visible
-	mr := g.countRows(size, hPad, objects)
-	th := (g.dynCellSize.Height * float32(mr)) + (float32(mr) * (g.innerPadding[0] + g.innerPadding[2]))
-	if th > JA.UseLayout().UseScroll().Size().Height {
-		// sw = 6
-	}
+	// mr := g.countRows(size, hPad, objects)
+	// th := (g.dynCellSize.Height * float32(mr)) + (float32(mr) * (g.innerPadding[0] + g.innerPadding[2]))
+	// if th > JA.UseLayout().UseScroll().Size().Height {
+	// 	sw -= 12
+	// }
 
 	// Screen is too small for min width
 	if g.minCellSize.Width > JA.UseLayout().UseScroll().Size().Width {
@@ -106,11 +106,11 @@ func (g *panelGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 
 	// Fix single column overflowing on android phone
 	if g.dynCellSize.Width > JA.UseLayout().UseScroll().Size().Width {
-		g.dynCellSize.Width = JA.UseLayout().UseScroll().Size().Width
+		g.dynCellSize.Width = JA.UseLayout().UseScroll().Size().Width - 10
 
-		if th > JA.UseLayout().UseScroll().Size().Height {
-			g.dynCellSize.Width -= 18
-		}
+		// if th > JA.UseLayout().UseScroll().Size().Height {
+		// 	g.dynCellSize.Width -= 18
+		// }
 	}
 
 	i, x, y := 0, g.innerPadding[3], float32(0)
