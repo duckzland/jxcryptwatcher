@@ -61,13 +61,13 @@ func (g *panelGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	g.dynCellSize = g.minCellSize
 	dragDropZones = []*panelDropZone{}
 
-	sw := size.Width
+	sw := size.Width - 10
 
 	// Battling scrollbar, detect if we have scrollbar visible
 	mr := g.countRows(size, hPad, objects)
 	th := (g.dynCellSize.Height * float32(mr)) + (float32(mr) * (g.innerPadding[0] + g.innerPadding[2]))
 	if th > JA.UseLayout().UseScroll().Size().Height {
-		sw -= 18
+		// sw = 6
 	}
 
 	// Screen is too small for min width

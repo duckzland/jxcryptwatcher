@@ -126,7 +126,7 @@ func (a *mainLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 		}
 	}
 
-	contentSize := fyne.NewSize(size.Width-2*padding, size.Height-contentY-padding)
+	contentSize := fyne.NewSize(size.Width-padding-2, size.Height-contentY-padding)
 	contentPos := fyne.NewPos(padding, contentY)
 
 	if a.content.Position() != contentPos {

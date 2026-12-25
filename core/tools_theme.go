@@ -158,15 +158,15 @@ func (t *appTheme) Size(name fyne.ThemeSizeName) float32 {
 
 	case theme.SizeNameScrollBar:
 		if IsMobile {
-			return 4
+			return 3
 		}
-		return 12
+		return 3
 
 	case theme.SizeNameScrollBarSmall:
 		if IsMobile {
-			return 4
+			return 3
 		}
-		return 12
+		return 3
 
 	case theme.SizeNameText:
 		return 14
