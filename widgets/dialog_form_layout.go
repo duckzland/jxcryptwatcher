@@ -26,10 +26,6 @@ func (l *dialogFormLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		l.cSize = formSize
 	}
 
-	if formTargetSize.Height > l.container.Size().Height {
-		formTargetSize.Width -= 18
-	}
-
 	if l.form.Position() != formTargetPos {
 		l.form.Move(formTargetPos)
 	}
