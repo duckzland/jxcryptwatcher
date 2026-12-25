@@ -134,6 +134,7 @@ Requires:       mesa-libGL, libX11, libxcb, libXau, libXdmcp, libbsd, libmd
 %description
 JXWatcher provides real-time updates and monitoring of various cryptocurrencies.
 
+%global debug_package %{nil}
 %prep
 %setup -q -c -T
 tar -xzf %{SOURCE0}
