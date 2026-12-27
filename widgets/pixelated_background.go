@@ -78,7 +78,6 @@ const (
 type PixelatedBackground struct {
 	widget.BaseWidget
 
-	// mu ONLY protects pure Go state below (never hold mu across any Fyne call!)
 	mu        sync.Mutex
 	prevColor color.Color
 	currColor color.Color
@@ -86,7 +85,6 @@ type PixelatedBackground struct {
 	destroyed bool
 	cancel    context.CancelFunc
 
-	// UI-thread-only fields (accessed strictly inside fyne.Do / renderer callbacks)
 	rect      *canvas.Rectangle
 	shader    *canvas.Shader
 	radius    float32
@@ -176,7 +174,6 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 			return
 		}
 
-		// Initialize shader on UI thread
 		started := false
 		fyne.DoAndWait(func() {
 			b.mu.Lock()
@@ -323,7 +320,6 @@ func (b *PixelatedBackground) CreateRenderer() fyne.WidgetRenderer {
 	return &pixelatedBgRenderer{bg: b}
 }
 
-// All renderer methods run strictly on Fyne's UI thread — zero locks needed!
 type pixelatedBgRenderer struct{ bg *PixelatedBackground }
 
 func (r *pixelatedBgRenderer) Layout(size fyne.Size) {

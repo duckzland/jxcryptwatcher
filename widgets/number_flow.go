@@ -232,7 +232,6 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 	dur := nf.duration
 	nf.mu.Unlock()
 
-	// Pre-resize once to the final target width so intermediate frames skip layout recalculations
 	nf.renderUI(func(t FlowTarget) {
 		nf.mu.Lock()
 		p, s := nf.prefix, nf.suffix
