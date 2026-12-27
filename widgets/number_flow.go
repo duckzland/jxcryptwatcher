@@ -27,6 +27,7 @@ type FlowTarget interface {
 type NumbersFlow struct {
 	widget.BaseWidget
 	mu        sync.Mutex
+	refreshMu sync.Mutex
 	target    FlowTarget
 	prev      string
 	current   string
@@ -77,13 +78,27 @@ func (nf *NumbersFlow) SetPaused(paused bool) {
 	if shouldRestart {
 		nf.startFlow(begin, end)
 	} else if target != nil && !JC.IsShuttingDown() {
-		if end == "" {
-			target.SetText("")
-		} else {
-			target.SetText(prefix + end + suffix)
-		}
-		nf.Resize(target.MinSize())
-		nf.Refresh()
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if destroyed {
+				return
+			}
+			if end == "" {
+				target.SetText("")
+			} else {
+				target.SetText(prefix + end + suffix)
+			}
+			nf.Resize(target.MinSize())
+			nf.Refresh()
+		})
 	}
 }
 
@@ -109,9 +124,23 @@ func (nf *NumbersFlow) SetTextSize(size float32) {
 	nf.mu.Lock()
 	target := nf.target
 	nf.mu.Unlock()
-	if target != nil {
-		target.SetTextSize(size)
-		nf.Resize(target.MinSize())
+	if target != nil && !JC.IsShuttingDown() {
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if destroyed {
+				return
+			}
+			target.SetTextSize(size)
+			nf.Resize(target.MinSize())
+		})
 	}
 }
 
@@ -119,8 +148,21 @@ func (nf *NumbersFlow) SetColor(col color.Color) {
 	nf.mu.Lock()
 	target := nf.target
 	nf.mu.Unlock()
-	if target != nil {
-		target.SetColor(col)
+	if target != nil && !JC.IsShuttingDown() {
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if !destroyed {
+				target.SetColor(col)
+			}
+		})
 	}
 }
 
@@ -128,8 +170,21 @@ func (nf *NumbersFlow) SetAlpha(a uint8) {
 	nf.mu.Lock()
 	target := nf.target
 	nf.mu.Unlock()
-	if target != nil {
-		target.SetAlpha(a)
+	if target != nil && !JC.IsShuttingDown() {
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if !destroyed {
+				target.SetAlpha(a)
+			}
+		})
 	}
 }
 
@@ -178,12 +233,26 @@ func (nf *NumbersFlow) SetText(t string) {
 	nf.mu.Unlock()
 
 	if target != nil && !JC.IsShuttingDown() {
-		if t == "" {
-			target.SetText("")
-		} else {
-			target.SetText(prefix + t + suffix)
-		}
-		nf.Resize(target.MinSize())
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if destroyed {
+				return
+			}
+			if t == "" {
+				target.SetText("")
+			} else {
+				target.SetText(prefix + t + suffix)
+			}
+			nf.Resize(target.MinSize())
+		})
 	}
 }
 
@@ -276,6 +345,9 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 							if JC.IsShuttingDown() || ctx.Err() != nil {
 								return
 							}
+							nf.refreshMu.Lock()
+							defer nf.refreshMu.Unlock()
+
 							nf.mu.Lock()
 							target := nf.target
 							destroyed := nf.destroyed
@@ -300,6 +372,9 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 							if JC.IsShuttingDown() || ctx.Err() != nil {
 								return
 							}
+							nf.refreshMu.Lock()
+							defer nf.refreshMu.Unlock()
+
 							nf.mu.Lock()
 							target := nf.target
 							destroyed := nf.destroyed
@@ -329,14 +404,29 @@ func (nf *NumbersFlow) Hide() {
 	nf.mu.Unlock()
 
 	if !JC.IsShuttingDown() {
-		nf.BaseWidget.Hide()
+		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
+			nf.refreshMu.Lock()
+			defer nf.refreshMu.Unlock()
+
+			nf.mu.Lock()
+			destroyed := nf.destroyed
+			nf.mu.Unlock()
+			if !destroyed {
+				nf.BaseWidget.Hide()
+			}
+		})
 	}
 }
 
 func (nf *NumbersFlow) Destroy() {
+	nf.refreshMu.Lock()
 	nf.mu.Lock()
 	if nf.destroyed {
 		nf.mu.Unlock()
+		nf.refreshMu.Unlock()
 		return
 	}
 	nf.destroyed = true
@@ -350,6 +440,7 @@ func (nf *NumbersFlow) Destroy() {
 	nf.prefix = ""
 	nf.suffix = ""
 	nf.mu.Unlock()
+	nf.refreshMu.Unlock()
 
 	JC.UseAnimations().Unregister(nf)
 	// JC.Logln("NumbersFlow destroyed cleanly")

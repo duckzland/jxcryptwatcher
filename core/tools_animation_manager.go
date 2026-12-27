@@ -2,6 +2,7 @@ package core
 
 import (
 	"sync"
+	"sync/atomic"
 )
 
 type PausableAnim interface {
@@ -11,7 +12,7 @@ type PausableAnim interface {
 
 type animationManager struct {
 	registry sync.Map
-	slots    chan struct{}
+	slots    atomic.Pointer[chan struct{}]
 	state    *stateManager
 }
 
@@ -32,8 +33,13 @@ func (a *animationManager) Init(max int) {
 	if max < 1 {
 		max = 1
 	}
-	a.slots = make(chan struct{}, max)
-	a.state = NewStateManager(STATE_RUNNING)
+	if a.state == nil {
+		a.state = NewStateManager(STATE_RUNNING)
+	} else {
+		a.state.Change(STATE_RUNNING)
+	}
+	ch := make(chan struct{}, max)
+	a.slots.Store(&ch)
 	Logln("Animations initialized")
 }
 
@@ -91,15 +97,17 @@ func (a *animationManager) TryAcquireSlot() bool {
 	if a == nil || a.state == nil || !a.state.Is(STATE_RUNNING) || IsShuttingDown() {
 		return false
 	}
-	if a.slots == nil {
+	ptr := a.slots.Load()
+	if ptr == nil {
 		return true
 	}
+	ch := *ptr
 
 	select {
 	case <-ShutdownCtx.Done():
 		a.Destroy()
 		return false
-	case a.slots <- struct{}{}:
+	case ch <- struct{}{}:
 		return true
 	default:
 		return false
@@ -107,14 +115,19 @@ func (a *animationManager) TryAcquireSlot() bool {
 }
 
 func (a *animationManager) ReleaseSlot() {
-	if a == nil || a.slots == nil {
+	if a == nil {
 		return
 	}
+	ptr := a.slots.Load()
+	if ptr == nil {
+		return
+	}
+	ch := *ptr
 
 	select {
 	case <-ShutdownCtx.Done():
 		a.Destroy()
-	case <-a.slots:
+	case <-ch:
 	default:
 	}
 }

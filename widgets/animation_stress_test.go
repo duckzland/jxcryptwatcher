@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
@@ -45,7 +46,7 @@ func (m *stressFlowTarget) SetColor(color.Color) {}
 func (m *stressFlowTarget) SetAlpha(uint8)       {}
 func (m *stressFlowTarget) Visible() bool        { return true }
 func (m *stressFlowTarget) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(widget.NewLabel(""))
+	return widget.NewSimpleRenderer(canvas.NewRectangle(color.Transparent))
 }
 
 func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
@@ -126,8 +127,10 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 			bgs[i].Destroy()
 		}
 		JC.UseAnimations().Destroy()
-		JC.UseAnimations().Resume()
+		JC.RegisterAnimationManager().Init(4)
+	}
 
+	gcAndSettle := func() {
 		for range 4 {
 			runtime.GC()
 			time.Sleep(50 * time.Millisecond)
@@ -135,10 +138,12 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 	}
 
 	runCycle()
+	gcAndSettle()
 	var afterRound1 runtime.MemStats
 	runtime.ReadMemStats(&afterRound1)
 
 	runCycle()
+	gcAndSettle()
 	var afterRound2 runtime.MemStats
 	runtime.ReadMemStats(&afterRound2)
 
