@@ -9,7 +9,6 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
 
-	JX "jxwatcher/animations"
 	JA "jxwatcher/apps"
 	JC "jxwatcher/core"
 	JP "jxwatcher/panels"
@@ -45,7 +44,7 @@ func registerBoot() {
 	JC.Window.SetOnClosed(func() {
 		JC.Logln("Window was closed")
 
-		JX.DestroyAnimations()
+		JC.UseAnimations().Destroy()
 
 		JC.App.Quit()
 	})
@@ -841,7 +840,7 @@ func registerLifecycle() {
 
 			if JC.IsMobile {
 				JC.Logln("Battery Saver: Continuing apps")
-				JX.ResumeAnimations()
+				JC.UseAnimations().Resume()
 				// JA.UseStatus().Resume()
 				// JC.UseFetcher().Resume()
 				// JC.UseWorker().Resume()
@@ -888,7 +887,7 @@ func registerLifecycle() {
 			// This can cause unwanted locking! fire last!
 			if JC.IsMobile {
 				JC.Logln("Battery Saver: Pausing apps")
-				JX.PauseAnimations()
+				JC.UseAnimations().Pause()
 				// JA.UseStatus().Pause()
 				// JC.UseFetcher().Pause()
 				// JC.UseWorker().Pause()
@@ -907,9 +906,9 @@ func registerDispatcher() {
 	JC.RegisterDispatcher().Init()
 
 	if JC.IsMobile {
-		JX.InitAnimations(JC.MaximumThreads(4) * 2)
+		JC.RegisterAnimationManager().Init(JC.MaximumThreads(4) * 2)
 	} else {
-		JX.InitAnimations(JC.MaximumThreads(6) * 2)
+		JC.RegisterAnimationManager().Init(JC.MaximumThreads(6) * 2)
 	}
 }
 

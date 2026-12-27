@@ -9,7 +9,6 @@ import (
 
 	"fyne.io/fyne/v2"
 
-	JN "jxwatcher/animations"
 	JA "jxwatcher/apps"
 	JC "jxwatcher/core"
 	JP "jxwatcher/panels"
@@ -694,25 +693,6 @@ func processFetchingCryptosComplete(status int) {
 	}
 }
 
-func validateRatesCache() bool {
-
-	list := JT.UsePanelMaps().GetData()
-	for _, pot := range list {
-
-		// Always get linked data! do not use the copied
-		pkt := JT.UsePanelMaps().GetDataByID(pot.GetID())
-		pks := pkt.UsePanelKey()
-		ck := JT.UseExchangeCache().CreateKeyFromInt(pks.GetSourceCoinInt(), pks.GetTargetCoinInt())
-		revck := JT.UseExchangeCache().CreateKeyFromInt(pks.GetTargetCoinInt(), pks.GetSourceCoinInt())
-
-		if !JT.UseExchangeCache().Has(ck) || !JT.UseExchangeCache().Has(revck) {
-			return false
-		}
-	}
-
-	return true
-}
-
 func validateRateCache(pot JT.PanelData) bool {
 
 	// Always get linked data! do not use the copied
@@ -849,7 +829,7 @@ func openNewPanelForm() {
 		func(layer *fyne.Container) {
 			JA.UseLayout().RegisterOverlay(layer)
 			if JC.IsMobile {
-				JN.PauseAnimations()
+				JC.UseAnimations().Pause()
 				JA.UseStatus().Pause()
 			}
 		},
@@ -857,7 +837,7 @@ func openNewPanelForm() {
 			JA.UseLayout().RemoveOverlay(layer)
 			JA.UseStatus().SetOverlayShownStatus(false)
 			if JC.IsMobile {
-				JN.ResumeAnimations()
+				JC.UseAnimations().Resume()
 				JA.UseStatus().Resume()
 			}
 		},
@@ -1039,5 +1019,5 @@ func appShutdown() {
 		debouncer.Destroy()
 	}
 
-	JN.DestroyAnimations()
+	JC.UseAnimations().Destroy()
 }

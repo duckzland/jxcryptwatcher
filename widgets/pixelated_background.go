@@ -9,7 +9,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
 
-	JX "jxwatcher/animations"
+	JC "jxwatcher/core"
 )
 
 const pixelatedFragDesktop = `
@@ -158,11 +158,14 @@ func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackg
 	}
 
 	b.ExtendBaseWidget(b)
-	JX.RegisterAnim(b)
+	JC.UseAnimations().Register(b)
 	return b
 }
 
 func (b *PixelatedBackground) safeRefresh() {
+	if JC.IsShuttingDown() {
+		return
+	}
 	b.refreshMu.Lock()
 	defer b.refreshMu.Unlock()
 
@@ -177,7 +180,7 @@ func (b *PixelatedBackground) safeRefresh() {
 
 func (b *PixelatedBackground) SetPaused(paused bool) {
 	b.mu.Lock()
-	if b.paused == paused || b.destroyed {
+	if b.paused == paused || b.destroyed || JC.IsShuttingDown() {
 		b.mu.Unlock()
 		return
 	}
@@ -193,8 +196,11 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 		}
 		b.mu.Unlock()
 
-		if rect != nil {
+		if rect != nil && !JC.IsShuttingDown() {
 			fyne.Do(func() {
+				if JC.IsShuttingDown() {
+					return
+				}
 				b.refreshMu.Lock()
 				defer b.refreshMu.Unlock()
 
@@ -237,8 +243,11 @@ func (b *PixelatedBackground) SnapColor(next color.Color) {
 	}
 	b.mu.Unlock()
 
-	if rect != nil {
+	if rect != nil && !JC.IsShuttingDown() {
 		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
 			b.refreshMu.Lock()
 			defer b.refreshMu.Unlock()
 
@@ -256,7 +265,7 @@ func (b *PixelatedBackground) SnapColor(next color.Color) {
 
 func (b *PixelatedBackground) SetColor(next color.Color) {
 	b.mu.Lock()
-	if b.destroyed || colorsEqual(b.currentColor, next) {
+	if b.destroyed || JC.IsShuttingDown() || colorsEqual(b.currentColor, next) {
 		b.mu.Unlock()
 		return
 	}
@@ -279,12 +288,12 @@ func (b *PixelatedBackground) startAnim() {
 	b.mu.Lock()
 	b.stopLocked()
 
-	if b.destroyed || b.rect == nil {
+	if b.destroyed || b.rect == nil || JC.IsShuttingDown() {
 		b.mu.Unlock()
 		return
 	}
 
-	if !JX.TryAcquireAnimSlot() {
+	if !JC.UseAnimations().TryAcquireSlot() {
 		next := b.currentColor
 		b.mu.Unlock()
 		b.SnapColor(next)
@@ -313,6 +322,14 @@ func (b *PixelatedBackground) startAnim() {
 	shader := b.shader
 
 	anim := fyne.NewAnimation(dur, func(t float32) {
+		if JC.IsShuttingDown() {
+			b.mu.Lock()
+			b.stopLocked()
+			b.releaseShaderLocked()
+			b.mu.Unlock()
+			return
+		}
+
 		b.mu.Lock()
 		if b.destroyed || b.shader == nil {
 			b.stopLocked()
@@ -329,7 +346,7 @@ func (b *PixelatedBackground) startAnim() {
 			r := b.rect
 			b.mu.Unlock()
 
-			if r != nil {
+			if r != nil && !JC.IsShuttingDown() {
 				b.refreshMu.Lock()
 				b.mu.Lock()
 				valid := !b.destroyed && b.rect == r
@@ -358,13 +375,17 @@ func (b *PixelatedBackground) startAnim() {
 	b.anim = anim
 	b.mu.Unlock()
 
-	if shader != nil {
+	if shader != nil && !JC.IsShuttingDown() {
 		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
 			b.safeRefresh()
 			b.mu.Lock()
 			a := b.anim
+			destroyed := b.destroyed
 			b.mu.Unlock()
-			if a != nil {
+			if a != nil && !destroyed {
 				a.Start()
 			}
 		})
@@ -373,11 +394,13 @@ func (b *PixelatedBackground) startAnim() {
 
 func (b *PixelatedBackground) stopLocked() {
 	if b.anim != nil {
-		b.anim.Stop()
+		if !JC.IsShuttingDown() {
+			b.anim.Stop()
+		}
 		b.anim = nil
 	}
 	if b.hasSlot {
-		JX.ReleaseAnimSlot()
+		JC.UseAnimations().ReleaseSlot()
 		b.hasSlot = false
 	}
 }
@@ -396,7 +419,7 @@ func (b *PixelatedBackground) updateScale() {
 }
 
 func (b *PixelatedBackground) updateScaleLocked() {
-	if b.shader == nil || b.rect == nil {
+	if b.shader == nil || b.rect == nil || JC.IsShuttingDown() {
 		return
 	}
 	if app := fyne.CurrentApp(); app != nil && app.Driver() != nil {
@@ -443,8 +466,11 @@ func (b *PixelatedBackground) Hide() {
 	}
 	b.mu.Unlock()
 
-	if rect != nil {
+	if rect != nil && !JC.IsShuttingDown() {
 		fyne.Do(func() {
+			if JC.IsShuttingDown() {
+				return
+			}
 			b.refreshMu.Lock()
 			defer b.refreshMu.Unlock()
 
@@ -457,20 +483,28 @@ func (b *PixelatedBackground) Hide() {
 			b.mu.Unlock()
 		})
 	}
-	b.BaseWidget.Hide()
+	if !JC.IsShuttingDown() {
+		b.BaseWidget.Hide()
+	}
 }
 
 func (b *PixelatedBackground) Destroy() {
-	b.Hide()
-	JX.UnregisterAnim(b)
 	b.refreshMu.Lock()
 	b.mu.Lock()
+	if b.destroyed {
+		b.mu.Unlock()
+		b.refreshMu.Unlock()
+		return
+	}
 	b.destroyed = true
 	b.stopLocked()
 	b.releaseShaderLocked()
 	b.rect = nil
 	b.mu.Unlock()
 	b.refreshMu.Unlock()
+
+	JC.UseAnimations().Unregister(b)
+	// JC.Logln("PixelatedBackground destroyed cleanly")
 }
 
 type pixelatedBgRenderer struct{ bg *PixelatedBackground }
@@ -501,6 +535,9 @@ func (r *pixelatedBgRenderer) MinSize() fyne.Size {
 }
 
 func (r *pixelatedBgRenderer) Refresh() {
+	if JC.IsShuttingDown() {
+		return
+	}
 	r.bg.updateScale()
 	r.bg.mu.Lock()
 	rect := r.bg.rect

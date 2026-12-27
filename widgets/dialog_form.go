@@ -2,7 +2,6 @@ package widgets
 
 import (
 	"runtime"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -27,19 +26,17 @@ type DialogForm interface {
 }
 
 type dialogForm struct {
-	layer           *fyne.Container
-	content         *fyne.Container
-	inner           *dialogContentLayout
-	confirm         ActionButton
-	cancel          ActionButton
-	form            *widget.Form
-	items           []*widget.FormItem
-	callback        func() bool
-	parent          fyne.Window
-	validationTimer *time.Timer
-	render          func(*fyne.Container)
-	destroy         func(*fyne.Container)
-	validationDone  chan struct{}
+	layer    *fyne.Container
+	content  *fyne.Container
+	inner    *dialogContentLayout
+	confirm  ActionButton
+	cancel   ActionButton
+	form     *widget.Form
+	items    []*widget.FormItem
+	callback func() bool
+	parent   fyne.Window
+	render   func(*fyne.Container)
+	destroy  func(*fyne.Container)
 }
 
 func (d *dialogForm) Resize(size fyne.Size) {

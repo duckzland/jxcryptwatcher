@@ -12,7 +12,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/widget"
 
-	JX "jxwatcher/animations"
+	JC "jxwatcher/core"
 )
 
 type FlowTarget interface {
@@ -45,13 +45,13 @@ func NewNumbersFlow(target FlowTarget) *NumbersFlow {
 		duration: 800 * time.Millisecond,
 	}
 	nf.ExtendBaseWidget(nf)
-	JX.RegisterAnim(nf)
+	JC.UseAnimations().Register(nf)
 	return nf
 }
 
 func (nf *NumbersFlow) SetPaused(paused bool) {
 	nf.mu.Lock()
-	if nf.paused == paused || nf.destroyed {
+	if nf.paused == paused || nf.destroyed || JC.IsShuttingDown() {
 		nf.mu.Unlock()
 		return
 	}
@@ -76,7 +76,7 @@ func (nf *NumbersFlow) SetPaused(paused bool) {
 
 	if shouldRestart {
 		nf.startFlow(begin, end)
-	} else if target != nil {
+	} else if target != nil && !JC.IsShuttingDown() {
 		if end == "" {
 			target.SetText("")
 		} else {
@@ -162,7 +162,7 @@ func (nf *NumbersFlow) Visible() bool {
 
 func (nf *NumbersFlow) SetText(t string) {
 	nf.mu.Lock()
-	if nf.destroyed {
+	if nf.destroyed || JC.IsShuttingDown() {
 		nf.mu.Unlock()
 		return
 	}
@@ -177,7 +177,7 @@ func (nf *NumbersFlow) SetText(t string) {
 	target := nf.target
 	nf.mu.Unlock()
 
-	if target != nil {
+	if target != nil && !JC.IsShuttingDown() {
 		if t == "" {
 			target.SetText("")
 		} else {
@@ -189,7 +189,7 @@ func (nf *NumbersFlow) SetText(t string) {
 
 func (nf *NumbersFlow) SetValue(nextValue string) {
 	nf.mu.Lock()
-	if nf.destroyed || nf.target == nil || nf.current == nextValue {
+	if nf.destroyed || nf.target == nil || nf.current == nextValue || JC.IsShuttingDown() {
 		nf.mu.Unlock()
 		return
 	}
@@ -220,12 +220,12 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 		nf.cancel = nil
 	}
 
-	if nf.destroyed || nf.target == nil {
+	if nf.destroyed || nf.target == nil || JC.IsShuttingDown() {
 		nf.mu.Unlock()
 		return
 	}
 
-	if !JX.TryAcquireAnimSlot() {
+	if !JC.UseAnimations().TryAcquireSlot() {
 		nf.mu.Unlock()
 		nf.SetText(end)
 		return
@@ -235,13 +235,13 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 	suffix := nf.suffix
 	dur := nf.duration
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(JC.ShutdownCtx)
 	nf.cancel = cancel
 	nf.running = true
 	nf.mu.Unlock()
 
 	go func() {
-		defer JX.ReleaseAnimSlot()
+		defer JC.UseAnimations().ReleaseSlot()
 		defer func() {
 			nf.mu.Lock()
 			nf.running = false
@@ -256,27 +256,36 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 
 		for {
 			select {
+			case <-JC.ShutdownCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if JC.IsShuttingDown() {
+					return
+				}
+
 				rawT := float64(time.Since(startTime)) / float64(dur)
 				if rawT >= 1.0 {
 					nf.mu.Lock()
 					nf.prev = end
 					nf.mu.Unlock()
 
-					fyne.Do(func() {
-						if ctx.Err() != nil {
-							return
-						}
-						nf.mu.Lock()
-						target := nf.target
-						nf.mu.Unlock()
-						if target != nil {
-							target.SetText(prefix + end + suffix)
-							nf.Resize(target.MinSize())
-						}
-					})
+					if !JC.IsShuttingDown() && ctx.Err() == nil {
+						fyne.Do(func() {
+							if JC.IsShuttingDown() || ctx.Err() != nil {
+								return
+							}
+							nf.mu.Lock()
+							target := nf.target
+							destroyed := nf.destroyed
+							nf.mu.Unlock()
+							if target != nil && !destroyed {
+								target.SetText(prefix + end + suffix)
+								nf.Resize(target.MinSize())
+							}
+						})
+					}
 					return
 				}
 
@@ -286,18 +295,21 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 				if stepStr != lastRendered {
 					lastRendered = stepStr
 					rendered := stepStr
-					fyne.Do(func() {
-						if ctx.Err() != nil {
-							return
-						}
-						nf.mu.Lock()
-						target := nf.target
-						nf.mu.Unlock()
-						if target != nil {
-							target.SetText(prefix + rendered + suffix)
-							nf.Resize(target.MinSize())
-						}
-					})
+					if !JC.IsShuttingDown() && ctx.Err() == nil {
+						fyne.Do(func() {
+							if JC.IsShuttingDown() || ctx.Err() != nil {
+								return
+							}
+							nf.mu.Lock()
+							target := nf.target
+							destroyed := nf.destroyed
+							nf.mu.Unlock()
+							if target != nil && !destroyed {
+								target.SetText(prefix + rendered + suffix)
+								nf.Resize(target.MinSize())
+							}
+						})
+					}
 				}
 			}
 		}
@@ -315,21 +327,32 @@ func (nf *NumbersFlow) Hide() {
 		nf.cancel = nil
 	}
 	nf.mu.Unlock()
-	nf.BaseWidget.Hide()
+
+	if !JC.IsShuttingDown() {
+		nf.BaseWidget.Hide()
+	}
 }
 
 func (nf *NumbersFlow) Destroy() {
-	nf.Hide()
-	JX.UnregisterAnim(nf)
 	nf.mu.Lock()
+	if nf.destroyed {
+		nf.mu.Unlock()
+		return
+	}
 	nf.destroyed = true
+	if nf.cancel != nil {
+		nf.cancel()
+		nf.cancel = nil
+	}
 	nf.target = nil
 	nf.prev = ""
 	nf.current = ""
 	nf.prefix = ""
 	nf.suffix = ""
 	nf.mu.Unlock()
-	nf.ExtendBaseWidget(nil)
+
+	JC.UseAnimations().Unregister(nf)
+	// JC.Logln("NumbersFlow destroyed cleanly")
 }
 
 type numbersFlowRenderer struct {

@@ -1,9 +1,5 @@
 package core
 
-import (
-	"context"
-)
-
 type FetchResultInterface interface {
 	Code() int64
 	Err() error
@@ -16,7 +12,6 @@ type fetchResult struct {
 	code   int64
 	err    error
 	source string
-	ctx    context.Context
 }
 
 func (r *fetchResult) Code() int64 {

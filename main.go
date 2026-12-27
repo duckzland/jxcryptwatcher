@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"runtime"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -43,24 +42,6 @@ func main() {
 
 	if JC.IsMobile {
 		JC.Window.SetFixedSize(true)
-	}
-
-	if runtime.GOOS == "windows" {
-		go func() {
-			lastScale := JC.Window.Canvas().Scale()
-			ticker := time.NewTicker(250 * time.Millisecond)
-			defer ticker.Stop()
-
-			for range ticker.C {
-				currentScale := JC.Window.Canvas().Scale()
-				if currentScale != lastScale {
-					lastScale = currentScale
-					fyne.Do(func() {
-						JC.App.Settings().SetTheme(JC.App.Settings().Theme())
-					})
-				}
-			}
-		}()
 	}
 
 	JC.Window.ShowAndRun()

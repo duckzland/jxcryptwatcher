@@ -13,7 +13,7 @@ import (
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
-	JX "jxwatcher/animations"
+	JC "jxwatcher/core"
 )
 
 type stressFlowTarget struct {
@@ -55,8 +55,8 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 	w := test.NewWindow(nil)
 	defer w.Close()
 
-	JX.InitAnimations(4)
-	JX.ResumeAnimations()
+	JC.RegisterAnimationManager().Init(4)
+	JC.UseAnimations().Resume()
 
 	for range 3 {
 		runtime.GC()
@@ -96,8 +96,8 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 					bgs[idx].SetColor(palette[rng.Intn(len(palette))])
 
 					if step%25 == 0 {
-						JX.PauseAnimations()
-						JX.ResumeAnimations()
+						JC.UseAnimations().Pause()
+						JC.UseAnimations().Resume()
 					}
 					if step%10 == 0 {
 						time.Sleep(2 * time.Millisecond)
@@ -125,8 +125,8 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 			flows[i].Destroy()
 			bgs[i].Destroy()
 		}
-		JX.DestroyAnimations()
-		JX.ResumeAnimations()
+		JC.UseAnimations().Destroy()
+		JC.UseAnimations().Resume()
 
 		for range 4 {
 			runtime.GC()
