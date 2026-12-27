@@ -148,6 +148,34 @@ rsrc_file="static/windows/rsrc_windows_amd64.syso"
 
 # Update the syso file
 cd static/windows/
+
+cat > winres.json <<EOF
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": [
+        "jxwatcher.ico"
+      ]
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {
+          "name": "$package_name",
+          "version": "${version}.0"
+        },
+        "description": "$app_name",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "dpi-awareness": "per monitor v2",
+        "use-common-controls-v6": true
+      }
+    }
+  }
+}
+EOF
+
 output=$(go-winres simply --icon jxwatcher.ico --manifest gui --product-version "$version" --file-version "$version" --product-name "$app_name" 2>&1)
 
 if [ -n "$output" ]; then
@@ -178,53 +206,49 @@ go build -tags="${tags}" -ldflags "${ldflags}" -o "${build_dir}/${bin_name}" .
 
 echo_success "Successfully built Windows binary: ${build_dir}/${bin_name}"
 
+exe_size_kb=$(( $(stat -c%s "${build_dir}/${bin_name}") / 1024 ))
+
 # Create WXS (installer source) file
 cat > "$wxs_file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://microsoft.com">
 
   <Product Id="$product_guid" Name="$app_name" Language="1033" Version="$version"
            Manufacturer="$manufacturer" UpgradeCode="$upgrade_guid">
 
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="DISABLEADVTSHORTCUTS" Value="1" />
     <Property Id="ARPPRODUCTICON" Value="jxwatcher.ico" />
+    <Property Id="ARPSIZE" Value="$exe_size_kb" />
 
-    <!-- Define upgrade behavior -->
-    <Upgrade Id="$upgrade_guid">
-      <UpgradeVersion Minimum="0.0.0" Maximum="99.0.0" IncludeMaximum="no" OnlyDetect="no" Property="OLD_VERSION_FOUND" />
-      <UpgradeVersion Minimum="$version" IncludeMinimum="yes" OnlyDetect="yes" Property="NEWER_VERSION_FOUND" />
-    </Upgrade>
-
-    <InstallExecuteSequence>
-      <!-- <RemoveExistingProducts After="InstallInitialize" /> -->
-      <RemoveExistingProducts Before="CostFinalize" />
-    </InstallExecuteSequence>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of $app_name is already installed."
+                  AllowSameVersionUpgrades="yes" />
 
     <Media Id="1" Cabinet="media1.cab" EmbedCab="yes" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFilesFolder">
+      <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="$app_name">
-          <Component Id="MainBinary" Guid="$component_guid">
-            <File Id="AppBinary" Source="${bin_name}" Name="${bin_name}" KeyPath="yes" />
+          <Component Id="MainBinary" Guid="$component_guid" Win64="yes">
+            <File Id="AppBinary" Source="${build_dir}/${bin_name}" Name="${bin_name}" KeyPath="yes" />
           </Component>
         </Directory>
       </Directory>
 
-      <!-- Start Menu Directory -->
       <Directory Id="ProgramMenuFolder">
         <Directory Id="AppProgramMenuDir" Name="$app_name">
           <Component Id="AppShortcut" Guid="$shortcut_guid">
             <Shortcut Id="startMenuShortcut"
                       Name="$app_name"
-                      Description="$app_description"
+                      Description="$app_name"
                       Target="[INSTALLFOLDER]\\${bin_name}"
                       WorkingDirectory="INSTALLFOLDER"
                       Icon="jxwatcher.ico"
                       IconIndex="0" />
-            <RemoveFolder Id="AppProgramMenuDir" On="uninstall"/>
+            <RemoveFolder Id="AppProgramMenuDir" On="uninstall" />
             <RegistryValue Root="HKCU" Key="Software\\${manufacturer}\\${app_name}" Name="installed"
-                           Type="integer" Value="1" KeyPath="yes"/>
+                           Type="integer" Value="1" KeyPath="yes" />
           </Component>
         </Directory>
       </Directory>
@@ -240,6 +264,8 @@ cat > "$wxs_file" <<EOF
   </Product>
 </Wix>
 EOF
+
+
 
 # Build MSI
 wixl -o "${msi_output}" "${wxs_file}"

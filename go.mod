@@ -12,7 +12,7 @@ require (
 	golang.org/x/image v0.49.0
 )
 
-replace fyne.io/fyne/v2 => github.com/duckzland/fyne/v2 v2.8.5-exp-0.0.2
+replace fyne.io/fyne/v2 => github.com/duckzland/fyne/v2 v2.8.5-exp-0.0.3
 
 require (
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
