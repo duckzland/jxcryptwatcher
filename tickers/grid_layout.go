@@ -43,12 +43,14 @@ func (g *tickerGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	g.rowCount = 0
 	g.dynCellSize = g.minCellSize
 
-	if g.minCellSize.Width > g.cWidth {
-		g.minCellSize.Width = g.cWidth - hPad
+	sw := size.Width - 10
+
+	if g.minCellSize.Width > sw {
+		g.minCellSize.Width = sw - hPad
 	}
 
-	if size.Width > g.minCellSize.Width {
-		g.colCount = int(math.Floor(float64(size.Width+hPad) / float64(g.minCellSize.Width+hPad)))
+	if sw > g.minCellSize.Width {
+		g.colCount = int(math.Floor(float64(sw+hPad) / float64(g.minCellSize.Width+hPad)))
 
 		switch g.colCount {
 		case 5, 4, 6, 7:
@@ -72,7 +74,7 @@ func (g *tickerGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 			}
 		}
 
-		emptySpace := size.Width - (float32(g.colCount) * g.minCellSize.Width) - pads
+		emptySpace := sw - (float32(g.colCount) * g.minCellSize.Width) - pads
 		if emptySpace > 0 {
 			g.dynCellSize.Width += emptySpace / float32(g.colCount)
 		}
@@ -82,8 +84,8 @@ func (g *tickerGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		g.colCount = 1
 	}
 
-	if g.dynCellSize.Width > g.cWidth {
-		g.dynCellSize.Width = g.cWidth
+	if g.dynCellSize.Width > sw {
+		g.dynCellSize.Width = sw
 	}
 
 	i, x, y := 0, g.innerPadding[3], float32(0)

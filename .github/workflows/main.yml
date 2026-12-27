@@ -14,36 +14,35 @@ on:
 jobs:
   build-windows:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
-        
+
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.27'
 
-      - name: Setup go winres dependencies
-        run: go install github.com/tc-hib/go-winres@latest
+      - name: Cache Go CLI tools
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin
+          key: ${{ runner.os }}-go-tools-windows-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-windows-
 
-      - name: Setup Fyne CLI
-        run: go install fyne.io/tools/cmd/fyne@latest
-      
-      - name: Install dependencies for cross compiling
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-mingw-w64 wixl uuid-runtime gcc-aarch64-linux-gnu g++-aarch64-linux-gnu curl unzip rpm
-
-      - name: Read version from version.txt
-        id: get_version
+      - name: Install Go CLI tools
         run: |
-          VERSION=$(grep '^version=' version.txt | cut -d'=' -f2 | tr -d '[:space:]')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          which go-winres || go install github.com
+          which fyne || go install fyne.io/tools/cmd/fyne@latest
 
-      - name: Run pre-build script
-        run: ./before-build.sh live
+      - name: Install Windows cross-compile dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64 wixl uuid-runtime
 
-      - name: Cross-compile and packages
-        run: ./build-windows.sh
+      - name: Run pre-build and build Windows
+        run: |
+          ./before-build.sh live
+          ./build-windows.sh
 
       - name: Upload windows package artifact
         uses: actions/upload-artifact@v6
@@ -51,44 +50,45 @@ jobs:
           name: windows-pkg
           path: "build/jxwatcher*"
 
-      - name: Clean build folders
-        run: rm -rf build/libs
-
   build-android:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
-        
+
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.27'
 
-      - name: Setup go winres dependencies
-        run: go install github.com/tc-hib/go-winres@latest
+      - name: Cache Go CLI tools
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin
+          key: ${{ runner.os }}-go-tools-android-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-android-
 
-      - name: Setup Fyne CLI
-        run: go install fyne.io/tools/cmd/fyne@latest
-      
-      - name: Install dependencies for cross compiling
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-mingw-w64 wixl uuid-runtime gcc-aarch64-linux-gnu g++-aarch64-linux-gnu curl unzip rpm
-
-      - name: Read version from version.txt
-        id: get_version
+      - name: Install Go CLI tools
         run: |
-          VERSION=$(grep '^version=' version.txt | cut -d'=' -f2 | tr -d '[:space:]')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          which go-winres || go install github.com
+          which fyne || go install fyne.io/tools/cmd/fyne@latest
+
+      - name: Cache Android NDK
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: android-ndk-r29 # Update if download-ndk.sh extracts elsewhere
+          key: ${{ runner.os }}-android-ndk-r29
 
       - name: Download and prepare Android NDK
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: ./download-ndk.sh r29
 
-      - name: Run pre-build script
-        run: ./before-build.sh live
-
-      - name: Cross-compile and packages
-        run: ./build-android.sh
+      - name: Run pre-build and build Android
+        run: |
+          ./before-build.sh live
+          ./build-android.sh
 
       - name: Upload android package artifact
         uses: actions/upload-artifact@v6
@@ -96,52 +96,57 @@ jobs:
           name: android-pkg
           path: "build/jxwatcher*"
 
-      - name: Clean build folders
-        run: rm -rf build/libs
-
-
   build-linux:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            script: ./build-linux.sh
+            apt: "libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
+          - target: debian
+            script: ./build-debian.sh
+            apt: "libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
+          - target: rpm
+            script: ./build-rpm.sh
+            apt: "libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu rpm"
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
-        
+
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.27'
 
-      - name: Setup go winres dependencies
-        run: go install github.com/tc-hib/go-winres@latest
+      - name: Cache Go CLI tools
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin
+          key: ${{ runner.os }}-go-tools-linux-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-tools-linux-
 
-      - name: Setup Fyne CLI
-        run: go install fyne.io/tools/cmd/fyne@latest
-      
-      - name: Install dependencies for cross compiling
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev gcc-mingw-w64 wixl uuid-runtime gcc-aarch64-linux-gnu g++-aarch64-linux-gnu curl unzip rpm
-
-      - name: Read version from version.txt
-        id: get_version
+      - name: Install Go CLI tools
         run: |
-          VERSION=$(grep '^version=' version.txt | cut -d'=' -f2 | tr -d '[:space:]')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          which go-winres || go install github.com
+          which fyne || go install fyne.io/tools/cmd/fyne@latest
 
-      - name: Run pre-build script
-        run: ./before-build.sh live
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ${{ matrix.apt }}
 
-      - name: Cross-compile and packages
-        run: ./build-linux.sh && ./build-debian.sh && ./build-rpm.sh
+      - name: Run pre-build and build ${{ matrix.target }}
+        run: |
+          ./before-build.sh live
+          ${{ matrix.script }}
 
-      - name: Upload linux package artifact
+      - name: Upload ${{ matrix.target }} package artifact
         uses: actions/upload-artifact@v6
         with:
-          name: linux-pkg
+          name: ${{ matrix.target }}-pkg
           path: "build/jxwatcher*"
-
-      - name: Clean build folders
-        run: rm -rf build/libs
-
 
   create-release:
     needs: [build-windows, build-android, build-linux]
@@ -159,6 +164,8 @@ jobs:
             windows-pkg/jxwatcher*
             android-pkg/jxwatcher*
             linux-pkg/jxwatcher*
+            debian-pkg/jxwatcher*
+            rpm-pkg/jxwatcher*
           body: "Automated Build for ${{ github.ref_name }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

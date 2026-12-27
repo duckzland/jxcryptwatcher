@@ -2,9 +2,11 @@ package tickers
 
 import (
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
 	JT "jxwatcher/types"
+	"jxwatcher/widgets"
 )
 
 type tickerContainer struct {
@@ -27,8 +29,16 @@ func (c *tickerContainer) Remove(obj fyne.CanvasObject) {
 }
 
 func (c *tickerContainer) CreateRenderer() fyne.WidgetRenderer {
+	inner := container.New(c.layout, c.Objects...)
+	scroll := container.NewVScroll(inner)
+
+	dispatcher := widgets.NewScrollDispatcher()
+	dispatcher.SetScroller(scroll)
+
 	return &tickerContainerLayout{
-		container: c,
+		container:  c,
+		scroll:     scroll,
+		dispatcher: dispatcher,
 	}
 }
 

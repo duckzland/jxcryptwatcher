@@ -69,7 +69,7 @@ func (a *mainLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 			topBarWidth = size.Width - tickerWidth - 3*padding
 			topHeight = fyne.NewSize(topBarWidth, fyne.Max(a.topBar.MinSize().Height, a.tickers.MinSize().Height))
 
-			tickerSize := fyne.NewSize(tickerWidth, topHeight.Height)
+			tickerSize := fyne.NewSize(tickerWidth+10, topHeight.Height)
 			tickerPos := fyne.NewPos(padding, contentY)
 
 			if a.tickers.Size() != tickerSize {
@@ -112,7 +112,7 @@ func (a *mainLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 
 		if a.tickers != nil && len(a.tickers.Objects) > 0 {
 			tickerHeight = a.tickers.MinSize()
-			tickerSize := fyne.NewSize(size.Width-2*padding, tickerHeight.Height)
+			tickerSize := fyne.NewSize(size.Width-padding-2, tickerHeight.Height)
 			tickerPos := fyne.NewPos(padding, contentY)
 
 			if a.tickers.Size() != tickerSize {

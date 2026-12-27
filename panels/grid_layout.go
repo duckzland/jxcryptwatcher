@@ -98,8 +98,8 @@ func (g *panelGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 
 	// Fix single column overflowing on android phone
-	if g.dynCellSize.Width > JA.UseLayout().UseScroll().Size().Width {
-		g.dynCellSize.Width = JA.UseLayout().UseScroll().Size().Width - 12
+	if sw > 0 && g.dynCellSize.Width > sw {
+		g.dynCellSize.Width = sw
 	}
 
 	i, x, y := 0, g.innerPadding[3], float32(0)
