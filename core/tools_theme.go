@@ -458,27 +458,27 @@ func (t *appTheme) darkColor(name fyne.ThemeColorName) color.Color {
 	case ColorNameTickerBG:
 		return color.RGBA{R: 50, G: 53, B: 70, A: 255}
 	case ColorNameRed:
-		return color.RGBA{R: 133, G: 36, B: 36, A: 255}
+		return color.RGBA{R: 100, G: 29, B: 29, A: 255} // 0xFF641D1D
 	case ColorNameDarkRed:
-		return color.RGBA{R: 100, G: 25, B: 25, A: 255}
+		return color.RGBA{R: 74, G: 18, B: 18, A: 255} // 0xFF4A1212
 	case ColorNameGreen:
-		return color.RGBA{R: 22, G: 106, B: 69, A: 255}
+		return color.RGBA{R: 15, G: 79, B: 52, A: 255} // 0xFF0F4F34
 	case ColorNameDarkGreen:
-		return color.RGBA{R: 15, G: 70, B: 45, A: 255}
+		return color.RGBA{R: 11, G: 51, B: 34, A: 255} // 0xFF0B3322
 	case ColorNameBlue:
-		return color.RGBA{R: 60, G: 120, B: 220, A: 255}
+		return color.RGBA{R: 44, G: 94, B: 169, A: 255} // 0xFF2C5EA9
 	case ColorNameLightBlue:
-		return color.RGBA{R: 100, G: 160, B: 230, A: 255}
+		return color.RGBA{R: 76, G: 121, B: 175, A: 255} // 0xFF4C79AF
 	case ColorNameLightPurple:
-		return color.RGBA{R: 160, G: 140, B: 200, A: 255}
+		return color.RGBA{R: 154, G: 132, B: 184, A: 255} // 0xFF9A84B8
 	case ColorNameLightOrange:
-		return color.RGBA{R: 240, G: 160, B: 100, A: 255}
+		return color.RGBA{R: 180, G: 121, B: 76, A: 255} // 0xFFB4794C
 	case ColorNameOrange:
-		return color.RGBA{R: 195, G: 102, B: 51, A: 255}
+		return color.RGBA{R: 145, G: 80, B: 39, A: 255} // 0xFF915027
 	case ColorNameYellow:
-		return color.RGBA{R: 192, G: 168, B: 64, A: 255}
+		return color.RGBA{R: 146, G: 127, B: 50, A: 255} // 0xFF927F32
 	case ColorNameTeal:
-		return color.RGBA{R: 40, G: 170, B: 140, A: 255}
+		return color.RGBA{R: 29, G: 118, B: 103, A: 255} // 0xFF1D7667 (Flutter lightGreen)
 	case ColorNameDarkGrey:
 		return color.RGBA{R: 40, G: 40, B: 40, A: 255}
 	case ColorNameTransparent:

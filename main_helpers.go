@@ -844,7 +844,7 @@ func openNewPanelForm() {
 		func(layer *fyne.Container) {
 			JA.UseLayout().RegisterOverlay(layer)
 			if JC.IsMobile {
-				JN.UseAnimationDispatcher().Pause()
+				JN.PauseAnimations()
 				JA.UseStatus().Pause()
 			}
 		},
@@ -852,7 +852,7 @@ func openNewPanelForm() {
 			JA.UseLayout().RemoveOverlay(layer)
 			JA.UseStatus().SetOverlayShownStatus(false)
 			if JC.IsMobile {
-				JN.UseAnimationDispatcher().Resume()
+				JN.ResumeAnimations()
 				JA.UseStatus().Resume()
 			}
 		},
@@ -1034,8 +1034,5 @@ func appShutdown() {
 		debouncer.Destroy()
 	}
 
-	animDispatcher := JN.UseAnimationDispatcher()
-	if animDispatcher != nil {
-		animDispatcher.Destroy()
-	}
+	JN.DestroyAnimations()
 }

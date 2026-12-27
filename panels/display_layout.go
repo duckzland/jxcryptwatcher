@@ -5,14 +5,15 @@ import (
 	"fyne.io/fyne/v2/canvas"
 
 	JC "jxwatcher/core"
+	JW "jxwatcher/widgets"
 )
 
 var panelDisplayLayoutCachedSize fyne.Size
 
 type panelDisplayLayout struct {
-	background  *canvas.Rectangle
+	background  *JW.PixelatedBackground
 	title       *panelText
-	content     *panelText
+	content     *JW.NumbersFlow
 	subtitle    *panelText
 	bottomText  *panelText
 	watcherSign *canvas.Image
@@ -126,7 +127,7 @@ func (pl *panelDisplayLayout) RemoveAll() {
 	pl.SetContent(nil, nil, nil, nil, nil, nil, nil)
 }
 
-func (pl *panelDisplayLayout) SetContent(background *canvas.Rectangle, title *panelText, subtitle *panelText, content *panelText, bottomText *panelText, watcherSign *canvas.Image, action *panelAction) {
+func (pl *panelDisplayLayout) SetContent(background *JW.PixelatedBackground, title *panelText, subtitle *panelText, content *JW.NumbersFlow, bottomText *panelText, watcherSign *canvas.Image, action *panelAction) {
 	pl.background = background
 	pl.title = title
 	pl.subtitle = subtitle

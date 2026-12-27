@@ -1,0 +1,458 @@
+package widgets
+
+import (
+	"context"
+	"image/color"
+	"math"
+	"strconv"
+	"sync"
+	"time"
+	"unicode"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/widget"
+
+	JX "jxwatcher/animations"
+)
+
+type FlowTarget interface {
+	fyne.CanvasObject
+	SetText(t string)
+	GetText() string
+	SetTextSize(size float32)
+	SetColor(col color.Color)
+	SetAlpha(a uint8)
+}
+
+type NumbersFlow struct {
+	widget.BaseWidget
+	mu       sync.Mutex
+	target   FlowTarget
+	prev     string
+	current  string
+	prefix   string
+	suffix   string
+	duration time.Duration
+	paused   bool
+	running  bool
+	cancel   context.CancelFunc
+}
+
+func NewNumbersFlow(target FlowTarget) *NumbersFlow {
+	nf := &NumbersFlow{
+		target:   target,
+		duration: 800 * time.Millisecond,
+	}
+	nf.ExtendBaseWidget(nf)
+	JX.RegisterAnim(nf)
+	return nf
+}
+
+func (nf *NumbersFlow) SetPaused(paused bool) {
+	nf.mu.Lock()
+	if nf.paused == paused {
+		nf.mu.Unlock()
+		return
+	}
+	nf.paused = paused
+
+	if paused {
+		if nf.cancel != nil {
+			nf.cancel()
+			nf.cancel = nil
+		}
+		nf.mu.Unlock()
+		return
+	}
+
+	shouldRestart := nf.prev != "" && nf.prev != nf.current && nf.BaseWidget.Visible()
+	begin := nf.prev
+	end := nf.current
+	nf.mu.Unlock()
+
+	if shouldRestart {
+		nf.startFlow(begin, end)
+	}
+}
+
+func (nf *NumbersFlow) SetDuration(d time.Duration) {
+	nf.mu.Lock()
+	nf.duration = d
+	nf.mu.Unlock()
+}
+
+func (nf *NumbersFlow) SetPrefixSuffix(prefix, suffix string) {
+	nf.mu.Lock()
+	nf.prefix = prefix
+	nf.suffix = suffix
+	cur := nf.current
+	nf.mu.Unlock()
+
+	if cur != "" {
+		nf.SetText(cur)
+	}
+}
+
+func (nf *NumbersFlow) SetTextSize(size float32) {
+	if nf.target != nil {
+		nf.target.SetTextSize(size)
+		nf.Resize(nf.target.MinSize())
+	}
+}
+
+func (nf *NumbersFlow) SetColor(col color.Color) {
+	if nf.target != nil {
+		nf.target.SetColor(col)
+	}
+}
+
+func (nf *NumbersFlow) SetAlpha(a uint8) {
+	if nf.target != nil {
+		nf.target.SetAlpha(a)
+	}
+}
+
+func (nf *NumbersFlow) GetText() string {
+	if nf.target == nil {
+		return ""
+	}
+	return nf.target.GetText()
+}
+
+func (nf *NumbersFlow) MinSize() fyne.Size {
+	if nf.target == nil {
+		return fyne.Size{}
+	}
+	return nf.target.MinSize()
+}
+
+func (nf *NumbersFlow) Visible() bool {
+	return nf.BaseWidget.Visible() && nf.target != nil && nf.target.Visible()
+}
+
+func (nf *NumbersFlow) SetText(t string) {
+	nf.mu.Lock()
+	if nf.cancel != nil {
+		nf.cancel()
+		nf.cancel = nil
+	}
+	nf.prev = t
+	nf.current = t
+	prefix := nf.prefix
+	suffix := nf.suffix
+	nf.mu.Unlock()
+
+	if t == "" {
+		nf.Hide()
+	} else {
+		nf.Show()
+	}
+
+	if nf.target != nil {
+		if t == "" {
+			nf.target.SetText("")
+		} else {
+			nf.target.SetText(prefix + t + suffix)
+		}
+		nf.Resize(nf.target.MinSize())
+	}
+}
+
+func (nf *NumbersFlow) SetValue(nextValue string) {
+	nf.mu.Lock()
+	if nf.target == nil || nf.current == nextValue {
+		nf.mu.Unlock()
+		return
+	}
+
+	if nf.cancel != nil {
+		nf.cancel()
+		nf.cancel = nil
+	}
+
+	startValue := nf.current
+	nf.prev = startValue
+	nf.current = nextValue
+
+	if nextValue == "" || startValue == "" || !nf.BaseWidget.Visible() || nf.paused {
+		nf.mu.Unlock()
+		nf.SetText(nextValue)
+		return
+	}
+	nf.mu.Unlock()
+
+	nf.startFlow(startValue, nextValue)
+}
+
+func (nf *NumbersFlow) startFlow(begin, end string) {
+	nf.mu.Lock()
+	if nf.cancel != nil {
+		nf.cancel()
+		nf.cancel = nil
+	}
+
+	if !JX.TryAcquireAnimSlot() {
+		nf.mu.Unlock()
+		nf.SetText(end)
+		return
+	}
+
+	prefix := nf.prefix
+	suffix := nf.suffix
+	dur := nf.duration
+
+	ctx, cancel := context.WithCancel(context.Background())
+	nf.cancel = cancel
+	nf.running = true
+	nf.mu.Unlock()
+
+	go func() {
+		defer JX.ReleaseAnimSlot()
+		defer func() {
+			nf.mu.Lock()
+			nf.running = false
+			nf.mu.Unlock()
+		}()
+
+		ticker := time.NewTicker(16 * time.Millisecond)
+		defer ticker.Stop()
+
+		startTime := time.Now()
+		lastRendered := begin
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				rawT := float64(time.Since(startTime)) / float64(dur)
+				if rawT >= 1.0 {
+					nf.mu.Lock()
+					nf.prev = end
+					nf.mu.Unlock()
+
+					fyne.Do(func() {
+						if ctx.Err() == nil && nf.target != nil {
+							nf.target.SetText(prefix + end + suffix)
+							nf.Resize(nf.target.MinSize())
+						}
+					})
+					return
+				}
+
+				easedT := rawT * rawT * (3.0 - 2.0*rawT)
+				stepStr := lerpNumberFlow(begin, end, easedT)
+
+				if stepStr != lastRendered {
+					lastRendered = stepStr
+					fyne.Do(func() {
+						if ctx.Err() == nil && nf.target != nil {
+							nf.target.SetText(prefix + stepStr + suffix)
+							nf.Resize(nf.target.MinSize())
+						}
+					})
+				}
+			}
+		}
+	}()
+}
+
+func (nf *NumbersFlow) CreateRenderer() fyne.WidgetRenderer {
+	return &numbersFlowRenderer{nf: nf}
+}
+
+func (nf *NumbersFlow) Hide() {
+	nf.mu.Lock()
+	if nf.cancel != nil {
+		nf.cancel()
+		nf.cancel = nil
+	}
+	nf.mu.Unlock()
+	nf.BaseWidget.Hide()
+}
+
+func (nf *NumbersFlow) Destroy() {
+	nf.Hide()
+	JX.UnregisterAnim(nf)
+	nf.target = nil
+	nf.prev = ""
+	nf.current = ""
+	nf.prefix = ""
+	nf.suffix = ""
+	nf.ExtendBaseWidget(nil)
+}
+
+type numbersFlowRenderer struct {
+	nf *NumbersFlow
+}
+
+func (r *numbersFlowRenderer) Layout(size fyne.Size) {
+	if r.nf.target != nil {
+		r.nf.target.Resize(size)
+	}
+}
+
+func (r *numbersFlowRenderer) MinSize() fyne.Size {
+	return r.nf.MinSize()
+}
+
+func (r *numbersFlowRenderer) Refresh() {
+	if r.nf.target != nil {
+		r.nf.target.Refresh()
+	}
+}
+
+func (r *numbersFlowRenderer) Objects() []fyne.CanvasObject {
+	if r.nf.target == nil {
+		return nil
+	}
+	return []fyne.CanvasObject{r.nf.target}
+}
+
+func (r *numbersFlowRenderer) Destroy() {
+	r.nf.Hide()
+}
+
+func lerpNumberFlow(startValue, targetValue string, t float64) string {
+	if t <= 0.0 {
+		return startValue
+	}
+	if t >= 1.0 {
+		return targetValue
+	}
+	if startValue == "" && targetValue == "" {
+		return ""
+	}
+
+	startRunes := []rune(startValue)
+	targetRunes := []rune(targetValue)
+	var digitPositions []int
+
+	for i, r := range targetRunes {
+		if unicode.IsDigit(r) {
+			digitPositions = append(digitPositions, i)
+		}
+	}
+
+	if len(digitPositions) == 0 {
+		return targetValue
+	}
+
+	firstChangingOrder := -1
+	for order, pos := range digitPositions {
+		startRune := '0'
+		if len(startRunes) > pos {
+			startRune = startRunes[pos]
+		}
+		targetRune := targetRunes[pos]
+
+		if startRune != targetRune && unicode.IsDigit(startRune) && unicode.IsDigit(targetRune) {
+			firstChangingOrder = order
+			break
+		}
+	}
+
+	if firstChangingOrder == -1 {
+		return targetValue
+	}
+
+	slotWeights := make([]float64, len(digitPositions))
+	totalStepsSum := 0.0
+
+	for order, pos := range digitPositions {
+		if order < firstChangingOrder {
+			continue
+		}
+
+		startRune := '0'
+		if len(startRunes) > pos {
+			startRune = startRunes[pos]
+		}
+		targetRune := targetRunes[pos]
+
+		sDigit := 0
+		if unicode.IsDigit(startRune) {
+			sDigit = int(startRune - '0')
+		}
+		tDigit := 0
+		if unicode.IsDigit(targetRune) {
+			tDigit = int(targetRune - '0')
+		}
+
+		if startRune == targetRune {
+			sDigit = 0
+		}
+
+		distance := math.Abs(float64(tDigit - sDigit))
+		weight := math.Max(2.0, distance)
+
+		slotWeights[order] = weight
+		totalStepsSum += weight
+	}
+
+	accumulatedWeights := make([]float64, len(digitPositions))
+	rightToLeftAcc := 0.0
+	for order := len(digitPositions) - 1; order >= firstChangingOrder; order-- {
+		accumulatedWeights[order] = rightToLeftAcc
+		rightToLeftAcc += slotWeights[order]
+	}
+
+	const staggerFactor = 0.4
+	resultRunes := make([]rune, len(targetRunes))
+	copy(resultRunes, targetRunes)
+
+	for order, pos := range digitPositions {
+		startRune := '0'
+		if len(startRunes) > pos {
+			startRune = startRunes[pos]
+		}
+		targetRune := targetRunes[pos]
+
+		if !unicode.IsDigit(startRune) || !unicode.IsDigit(targetRune) {
+			resultRunes[pos] = targetRune
+			continue
+		}
+
+		if order < firstChangingOrder {
+			resultRunes[pos] = targetRune
+			continue
+		}
+
+		currentSlotWeight := slotWeights[order]
+		slotStart := (accumulatedWeights[order] * staggerFactor) / totalStepsSum
+		slotEnd := math.Min(1.0, math.Max(0.0, slotStart+(currentSlotWeight/totalStepsSum)))
+
+		slotProgress := 0.0
+		if t > slotStart && slotEnd > slotStart {
+			slotProgress = math.Min(1.0, math.Max(0.0, (t-slotStart)/(slotEnd-slotStart)))
+		}
+
+		startDigit := int(startRune - '0')
+		targetDigit := int(targetRune - '0')
+		if startRune == targetRune {
+			startDigit = 0
+		}
+
+		stepped := stepDigit(startDigit, targetDigit, slotProgress)
+		resultRunes[pos] = rune(strconv.Itoa(stepped)[0])
+	}
+
+	return string(resultRunes)
+}
+
+func stepDigit(start, target int, progress float64) int {
+	if progress <= 0.0 {
+		return start
+	}
+	if progress >= 1.0 {
+		return target
+	}
+	val := int(math.Round(float64(start) + float64(target-start)*progress))
+	if val < 0 {
+		return 0
+	}
+	if val > 9 {
+		return 9
+	}
+	return val
+}

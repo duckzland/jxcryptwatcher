@@ -12,10 +12,10 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	JA "jxwatcher/animations"
 	JM "jxwatcher/apps"
 	JC "jxwatcher/core"
 	JT "jxwatcher/types"
+	JW "jxwatcher/widgets"
 )
 
 var activeDragging *panelDisplay = nil
@@ -42,10 +42,11 @@ type panelDisplay struct {
 	dragOffset      fyne.Position
 	dragging        bool
 	container       *fyne.Container
-	background      *canvas.Rectangle
+	background      *JW.PixelatedBackground
 	action          *panelAction
 	title           *panelText
-	content         *panelText
+	contentRaw      *panelText
+	content         *JW.NumbersFlow
 	subtitle        *panelText
 	bottomText      *panelText
 	watcherSign     *canvas.Image
@@ -86,14 +87,17 @@ func (h *panelDisplay) Show() {
 
 	tc := JC.UseTheme().GetColor(theme.ColorNameForeground)
 
-	h.background = canvas.NewRectangle(JC.UseTheme().GetColor(h.activeColor))
-	h.background.CornerRadius = JC.UseTheme().Size(JC.SizePanelBorderRadius)
+	h.background = JW.NewPixelatedBackground(
+		JC.UseTheme().GetColor(h.activeColor),
+		JC.UseTheme().Size(JC.SizePanelBorderRadius),
+	)
 
 	h.title = NewPanelText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizePanelTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
 
 	h.subtitle = NewPanelText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizePanelSubTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: false})
 
-	h.content = NewPanelText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizePanelContent), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	h.contentRaw = NewPanelText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizePanelContent), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	h.content = JW.NewNumbersFlow(h.contentRaw)
 
 	h.bottomText = NewPanelText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizePanelBottomText), fyne.TextAlignCenter, fyne.TextStyle{Bold: false})
 
@@ -127,31 +131,37 @@ func (h *panelDisplay) Show() {
 
 	if h.shown == 0 {
 		h.shown++
-
-		if JM.UseLayout().UseScroll().Offset.X == 0 {
-			JA.StartFadeInBackground(h.tag, h.background, 300*time.Millisecond, nil, false)
-		}
-
 	}
 }
 
 func (h *panelDisplay) Hide() {
 	h.BaseWidget.Hide()
 
-	JA.StopFlashingText(h.tag)
-	JA.StopFadeInBackground(h.tag)
-	JA.StopFadeOutBackground(h.tag)
+	if h.title != nil {
+		h.title.Destroy()
+		h.title = nil
+	}
+	if h.subtitle != nil {
+		h.subtitle.Destroy()
+		h.subtitle = nil
+	}
+	if h.content != nil {
+		h.content.Destroy()
+		h.content = nil
+	}
+	if h.contentRaw != nil {
+		h.contentRaw.Destroy()
+		h.contentRaw = nil
+	}
+	if h.bottomText != nil {
+		h.bottomText.Destroy()
+		h.bottomText = nil
+	}
+	if h.background != nil {
+		h.background.Hide()
+		h.background = nil
+	}
 
-	h.title.Destroy()
-	h.subtitle.Destroy()
-	h.content.Destroy()
-	h.bottomText.Destroy()
-
-	h.background = nil
-	h.title = nil
-	h.subtitle = nil
-	h.content = nil
-	h.bottomText = nil
 	h.watcherSign = nil
 
 	h.removeAction()
@@ -274,14 +284,7 @@ func (h *panelDisplay) updateContent() {
 	bottomText := JC.STRING_EMPTY
 	content := JC.STRING_EMPTY
 	status := h.status
-
-	if h.background.FillColor == JC.UseTheme().GetColor(JC.ColorNameRed) {
-		h.activeColor = JC.ColorNameRed
-	}
-
-	if h.background.FillColor == JC.UseTheme().GetColor(JC.ColorNameGreen) {
-		h.activeColor = JC.ColorNameGreen
-	}
+	prevColor := h.activeColor
 
 	h.status = pkt.GetStatus()
 
@@ -289,16 +292,20 @@ func (h *panelDisplay) updateContent() {
 	case JC.STATE_ERROR:
 		title = "Error loading data"
 		h.activeColor = JC.ColorNameError
+		h.content.SetText(content)
 
 	case JC.STATE_FETCHING_NEW:
 		title = "Fetching Rates..."
+		h.content.SetText(content)
 
 	case JC.STATE_LOADING:
 		title = "Loading..."
+		h.content.SetText(content)
 
 	case JC.STATE_BAD_CONFIG:
 		title = "Invalid Panel"
 		h.activeColor = JC.ColorNameError
+		h.content.SetText(content)
 
 	case JC.STATE_LOADED:
 		if pkt.DidChange() {
@@ -311,7 +318,7 @@ func (h *panelDisplay) updateContent() {
 			}
 
 		} else if pkt.IsOnInitialValue() {
-			if h.background.FillColor != JC.UseTheme().GetColor(JC.ColorNameRed) || h.background.FillColor != JC.UseTheme().GetColor(JC.ColorNameGreen) {
+			if h.activeColor != JC.ColorNameRed && h.activeColor != JC.ColorNameGreen {
 				h.activeColor = JC.ColorNamePanelBG
 			}
 		}
@@ -319,13 +326,13 @@ func (h *panelDisplay) updateContent() {
 		title = JC.TruncateText(pkt.FormatTitle(), pwidth-20, h.title.textSize, h.title.textStyle)
 		subtitle = JC.TruncateText(pkt.FormatSubtitle(), pwidth-20, h.subtitle.textSize, h.subtitle.textStyle)
 		bottomText = JC.TruncateText(pkt.FormatBottomText(), pwidth-20, h.bottomText.textSize, h.bottomText.textStyle)
-		content = JC.TruncateText(pkt.FormatContent(), pwidth-20, h.content.textSize, h.content.textStyle)
+		content = JC.TruncateText(pkt.FormatContent(), pwidth-20, h.contentRaw.textSize, h.contentRaw.textStyle)
+		h.content.SetValue(content)
 	}
 
 	h.title.SetText(title)
 	h.subtitle.SetText(subtitle)
 	h.bottomText.SetText(bottomText)
-	h.content.SetText(content)
 
 	if h.watcherSign != nil {
 		wkt := pkt.UseWatcherKey()
@@ -346,16 +353,12 @@ func (h *panelDisplay) updateContent() {
 
 	}
 
-	if pkt.DidChange() {
-		if h.Visible() {
-			JA.StartFlashingText(h.tag, h.content, 50*time.Millisecond, JC.UseTheme().GetColor(theme.ColorNameForeground), 1)
-		}
-	}
-
-	if h.background.FillColor != JC.UseTheme().GetColor(h.activeColor) {
-		h.background.FillColor = JC.UseTheme().GetColor(h.activeColor)
-		if h.Visible() {
-			JA.StartFadeInBackground(h.tag, h.background, 300*time.Millisecond, nil, false)
+	if h.background != nil && prevColor != h.activeColor {
+		col := JC.UseTheme().GetColor(h.activeColor)
+		if h.shown == 0 {
+			h.background.SnapColor(col)
+		} else {
+			h.background.SetColor(col)
 		}
 	}
 
@@ -525,8 +528,6 @@ func (h *panelDisplay) reorder(targetIndex int) []fyne.CanvasObject {
 		h.Show()
 	}
 
-	JA.StartFadeInBackground(h.tag, h.background, 300*time.Millisecond, nil, false)
-
 	return result
 }
 
@@ -590,10 +591,7 @@ func NewPanelDisplay(pdt JT.PanelData, onEdit func(pk string, uuid string), onDe
 
 	if onDelete != nil {
 		pd.onDelete = func() {
-			JA.StartFadeOutBackground(pd.tag, pd.background, 300*time.Millisecond, func() {
-				onDelete(pd.GetTag())
-			}, false)
-
+			onDelete(pd.GetTag())
 			pd.HideTarget()
 		}
 	}

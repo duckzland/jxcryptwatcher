@@ -45,11 +45,7 @@ func registerBoot() {
 	JC.Window.SetOnClosed(func() {
 		JC.Logln("Window was closed")
 
-		// Must be destroyed here while fyne thread still active!
-		animDispatcher := JX.UseAnimationDispatcher()
-		if animDispatcher != nil {
-			animDispatcher.Destroy()
-		}
+		JX.DestroyAnimations()
 
 		JC.App.Quit()
 	})
@@ -845,7 +841,7 @@ func registerLifecycle() {
 
 			if JC.IsMobile {
 				JC.Logln("Battery Saver: Continuing apps")
-				JX.UseAnimationDispatcher().Resume()
+				JX.ResumeAnimations()
 				// JA.UseStatus().Resume()
 				// JC.UseFetcher().Resume()
 				// JC.UseWorker().Resume()
@@ -892,7 +888,7 @@ func registerLifecycle() {
 			// This can cause unwanted locking! fire last!
 			if JC.IsMobile {
 				JC.Logln("Battery Saver: Pausing apps")
-				JX.UseAnimationDispatcher().Pause()
+				JX.PauseAnimations()
 				// JA.UseStatus().Pause()
 				// JC.UseFetcher().Pause()
 				// JC.UseWorker().Pause()
@@ -909,21 +905,12 @@ func registerDispatcher() {
 	JC.PrintPerfStats("Creating Dispatcher Buffer", time.Now())
 
 	JC.RegisterDispatcher().Init()
-	JX.RegisterAnimationDispatcher().Init()
-
-	ad := JX.UseAnimationDispatcher()
-	ad.SetBufferSize(100)
 
 	if JC.IsMobile {
-		ad.SetDelayBetween(200 * time.Millisecond)
-		ad.SetMaxConcurrent(JC.MaximumThreads(4))
-
+		JX.InitAnimations(JC.MaximumThreads(4) * 2)
 	} else {
-		ad.SetDelayBetween(50 * time.Millisecond)
-		ad.SetMaxConcurrent(JC.MaximumThreads(6))
+		JX.InitAnimations(JC.MaximumThreads(6) * 2)
 	}
-
-	ad.Start()
 }
 
 func registerCache() {

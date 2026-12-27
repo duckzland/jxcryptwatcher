@@ -1,15 +1,17 @@
 package widgets
 
 import (
+	"context"
 	"image"
 	"image/color"
+	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	JA "jxwatcher/animations"
 	JC "jxwatcher/core"
 )
 
@@ -17,6 +19,7 @@ var notificationContainer *notificationDisplay
 
 type notificationDisplay struct {
 	widget.BaseWidget
+	mu        sync.Mutex
 	text      string
 	textSize  float32
 	padding   float32
@@ -25,6 +28,7 @@ type notificationDisplay struct {
 	pSize     fyne.Size
 	img       *canvas.Image
 	color     color.Color
+	cancel    context.CancelFunc
 }
 
 func (w *notificationDisplay) CreateRenderer() fyne.WidgetRenderer {
@@ -52,6 +56,8 @@ func (w *notificationDisplay) Visible() bool {
 }
 
 func (w *notificationDisplay) SetText(msg string) {
+	w.stopFade()
+
 	maxWidth := w.pSize.Width
 	txt := JC.TruncateText(msg, maxWidth, w.textSize, w.textStyle)
 
@@ -78,17 +84,75 @@ func (w *notificationDisplay) GetText() string {
 }
 
 func (w *notificationDisplay) ClearText() {
-	JA.StartFadingText("n", w, func() {
-		w.SetText(JC.STRING_EMPTY)
-	}, nil)
+	w.stopFade()
+
+	if !w.Visible() {
+		return
+	}
+
+	w.mu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	w.mu.Unlock()
+
+	go func() {
+		alphas := []uint8{255, 160, 80, 0}
+		ticker := time.NewTicker(80 * time.Millisecond)
+		defer ticker.Stop()
+
+		for _, alpha := range alphas {
+			select {
+			case <-JC.ShutdownCtx.Done():
+				return
+			case <-ctx.Done():
+				fyne.Do(func() {
+					w.SetAlpha(255)
+				})
+				return
+			case <-ticker.C:
+				if !w.Visible() {
+					return
+				}
+				a := alpha
+				fyne.Do(func() {
+					if ctx.Err() == nil {
+						w.SetAlpha(a)
+					}
+				})
+			}
+		}
+
+		if ctx.Err() == nil {
+			fyne.Do(func() {
+				if ctx.Err() == nil {
+					w.SetText(JC.STRING_EMPTY)
+				}
+			})
+		}
+	}()
+}
+
+func (w *notificationDisplay) stopFade() {
+	w.mu.Lock()
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
+	}
+	w.mu.Unlock()
 }
 
 func (w *notificationDisplay) SetAlpha(a uint8) {
+	if w.img == nil {
+		return
+	}
 	JC.SetImageAlpha(w.img.Image.(*image.NRGBA), a)
 	w.img.Refresh()
 }
 
 func (w *notificationDisplay) SetColor(col color.Color) {
+	if w.img == nil {
+		return
+	}
 	JC.SetImageColor(w.img.Image.(*image.NRGBA), col)
 	w.img.Refresh()
 }

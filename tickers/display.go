@@ -3,30 +3,29 @@ package tickers
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/data/binding"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	JA "jxwatcher/animations"
 	JC "jxwatcher/core"
 	JT "jxwatcher/types"
+	JW "jxwatcher/widgets"
 )
 
 type tickerDisplay struct {
 	widget.BaseWidget
-	tag        string
-	container  fyne.CanvasObject
-	background *canvas.Rectangle
-	title      *tickerText
-	content    *tickerText
-	status     *tickerText
-	state      int
+	tag         string
+	container   fyne.CanvasObject
+	background  *JW.PixelatedBackground
+	title       *tickerText
+	content     *JW.NumbersFlow
+	status      *tickerText
+	state       int
+	initialized bool
 }
 
 func (h *tickerDisplay) GetTag() string {
@@ -54,26 +53,24 @@ func (h *tickerDisplay) updateContent() {
 	content := JC.STRING_EMPTY
 	state := h.state
 	background := JC.UseTheme().GetColor(JC.ColorNameTickerBG)
-	isNewContent := false
 	h.state = pkt.GetStatus()
 
 	switch h.state {
 	case JC.STATE_ERROR:
 		status = "Error loading data"
 		background = JC.UseTheme().GetColor(JC.ColorNameError)
+		h.content.SetText(content)
 
 	case JC.STATE_LOADING:
 		status = "Loading..."
 		background = JC.UseTheme().GetColor(JC.ColorNameTickerBG)
+		h.content.SetText(content)
 
 	default:
 
 		title = pkt.GetTitle()
 		content = pkt.FormatContent()
-
-		if h.content.GetText() != content {
-			isNewContent = true
-		}
+		h.content.SetValue(content)
 
 		if pkt.IsType(JT.TickerTypeAltcoinIndex) {
 			percentage, _ := strconv.ParseInt(pkt.Get(), 10, 64)
@@ -187,15 +184,12 @@ func (h *tickerDisplay) updateContent() {
 
 	h.title.SetText(title)
 	h.status.SetText(status)
-	h.content.SetText(content)
 
-	if isNewContent {
-		JA.StartFlashingText(h.tag, h.content, 50*time.Millisecond, JC.UseTheme().GetColor(theme.ColorNameForeground), 1)
-	}
-
-	if h.background.FillColor != background {
-		h.background.FillColor = background
-		canvas.Refresh(h.background)
+	if !h.initialized {
+		h.background.SnapColor(background)
+		h.initialized = true
+	} else {
+		h.background.SetColor(background)
 	}
 
 	if h.state != state {
@@ -210,13 +204,16 @@ func NewtickerDisplay(tdt JT.TickerData) *tickerDisplay {
 	tc := JC.UseTheme().GetColor(theme.ColorNameForeground)
 
 	tl := &tickerLayout{
-		background: canvas.NewRectangle(JC.UseTheme().GetColor(JC.ColorNameTickerBG)),
-		title:      NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: false}),
-		status:     NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
-		content:    NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerContent), fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
+		background: JW.NewPixelatedBackground(
+			JC.UseTheme().GetColor(JC.ColorNameTickerBG),
+			JC.UseTheme().Size(JC.SizeTickerBorderRadius),
+		),
+		title:  NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: false}),
+		status: NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerTitle), fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
+		content: JW.NewNumbersFlow(
+			NewTickerText(JC.STRING_EMPTY, tc, JC.UseTheme().Size(JC.SizeTickerContent), fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
+		),
 	}
-
-	tl.background.CornerRadius = JC.UseTheme().Size(JC.SizeTickerBorderRadius)
 
 	tv := tdt.UseData()
 
@@ -244,8 +241,6 @@ func NewtickerDisplay(tdt JT.TickerData) *tickerDisplay {
 	}))
 
 	tk.updateContent()
-
-	JA.StartFadeInBackground(tk.tag, tk.background, 300*time.Millisecond, nil, false)
 
 	return tk
 }

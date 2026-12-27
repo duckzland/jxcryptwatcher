@@ -2,17 +2,17 @@ package tickers
 
 import (
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
 
 	JC "jxwatcher/core"
+	JW "jxwatcher/widgets"
 )
 
 var tickerDisplayLayoutCachedSize fyne.Size
 
 type tickerLayout struct {
-	background *canvas.Rectangle
+	background *JW.PixelatedBackground
 	title      *tickerText
-	content    *tickerText
+	content    *JW.NumbersFlow
 	status     *tickerText
 }
 
