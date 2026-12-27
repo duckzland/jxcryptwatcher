@@ -8,29 +8,29 @@ type PausableAnim interface {
 }
 
 var (
-	animMu       sync.Mutex
-	animPaused   bool
-	animSlots    chan struct{}
-	animRegistry = make(map[PausableAnim]struct{})
+	mu       sync.Mutex
+	paused   bool
+	slots    chan struct{}
+	registry = make(map[PausableAnim]struct{})
 )
 
-func InitAnimations(maxConcurrent int) {
-	animMu.Lock()
-	defer animMu.Unlock()
-	if maxConcurrent < 1 {
-		maxConcurrent = 1
+func InitAnimations(max int) {
+	mu.Lock()
+	defer mu.Unlock()
+	if max < 1 {
+		max = 1
 	}
-	animSlots = make(chan struct{}, maxConcurrent)
+	slots = make(chan struct{}, max)
 }
 
 func PauseAnimations() {
-	animMu.Lock()
-	animPaused = true
-	items := make([]PausableAnim, 0, len(animRegistry))
-	for item := range animRegistry {
+	mu.Lock()
+	paused = true
+	items := make([]PausableAnim, 0, len(registry))
+	for item := range registry {
 		items = append(items, item)
 	}
-	animMu.Unlock()
+	mu.Unlock()
 
 	for _, item := range items {
 		item.SetPaused(true)
@@ -38,13 +38,13 @@ func PauseAnimations() {
 }
 
 func ResumeAnimations() {
-	animMu.Lock()
-	animPaused = false
-	items := make([]PausableAnim, 0, len(animRegistry))
-	for item := range animRegistry {
+	mu.Lock()
+	paused = false
+	items := make([]PausableAnim, 0, len(registry))
+	for item := range registry {
 		items = append(items, item)
 	}
-	animMu.Unlock()
+	mu.Unlock()
 
 	for _, item := range items {
 		item.SetPaused(false)
@@ -52,14 +52,14 @@ func ResumeAnimations() {
 }
 
 func DestroyAnimations() {
-	animMu.Lock()
-	animPaused = true
-	items := make([]PausableAnim, 0, len(animRegistry))
-	for item := range animRegistry {
+	mu.Lock()
+	paused = true
+	items := make([]PausableAnim, 0, len(registry))
+	for item := range registry {
 		items = append(items, item)
 	}
-	animRegistry = make(map[PausableAnim]struct{})
-	animMu.Unlock()
+	registry = make(map[PausableAnim]struct{})
+	mu.Unlock()
 
 	for _, item := range items {
 		item.SetPaused(true)
@@ -67,10 +67,10 @@ func DestroyAnimations() {
 }
 
 func RegisterAnim(item PausableAnim) {
-	animMu.Lock()
-	animRegistry[item] = struct{}{}
-	paused := animPaused
-	animMu.Unlock()
+	mu.Lock()
+	registry[item] = struct{}{}
+	paused := paused
+	mu.Unlock()
 
 	if paused {
 		item.SetPaused(true)
@@ -78,16 +78,16 @@ func RegisterAnim(item PausableAnim) {
 }
 
 func UnregisterAnim(item PausableAnim) {
-	animMu.Lock()
-	delete(animRegistry, item)
-	animMu.Unlock()
+	mu.Lock()
+	delete(registry, item)
+	mu.Unlock()
 }
 
 func TryAcquireAnimSlot() bool {
-	animMu.Lock()
-	ch := animSlots
-	paused := animPaused
-	animMu.Unlock()
+	mu.Lock()
+	ch := slots
+	paused := paused
+	mu.Unlock()
 
 	if paused {
 		return false
@@ -105,9 +105,9 @@ func TryAcquireAnimSlot() bool {
 }
 
 func ReleaseAnimSlot() {
-	animMu.Lock()
-	ch := animSlots
-	animMu.Unlock()
+	mu.Lock()
+	ch := slots
+	mu.Unlock()
 
 	if ch == nil {
 		return

@@ -103,7 +103,7 @@ func (w *worker) Call(key string, mode CallMode) {
 }
 
 func (w *worker) Push(key string, payload any) {
-	if w.state.Is(STATE_DESTROYED) {
+	if w == nil || w.state.Is(STATE_DESTROYED) {
 		return
 	}
 

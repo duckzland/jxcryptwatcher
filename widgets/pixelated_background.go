@@ -129,32 +129,32 @@ void main() {
 
 type PixelatedBackground struct {
 	widget.BaseWidget
-	mu           sync.Mutex
-	shader       *canvas.Shader
-	prevColor    color.Color
-	currentColor color.Color
-	radius       float32
-	duration     time.Duration
-	progress     float32
-	paused       bool
-	hasSlot      bool
-	anim         *fyne.Animation
+	mu       sync.Mutex
+	shader   *canvas.Shader
+	prev     color.Color
+	current  color.Color
+	radius   float32
+	duration time.Duration
+	progress float32
+	paused   bool
+	hasSlot  bool
+	anim     *fyne.Animation
 }
 
 func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackground {
 	b := &PixelatedBackground{
-		prevColor:    initial,
-		currentColor: initial,
-		radius:       radius,
-		duration:     1100 * time.Millisecond,
-		progress:     1.0,
+		prev:     initial,
+		current:  initial,
+		radius:   radius,
+		duration: 1100 * time.Millisecond,
+		progress: 1.0,
 	}
 	b.shader = canvas.NewShader("pixelated-bg", []byte(pixelatedFragDesktop), []byte(pixelatedFragGLES))
 	b.shader.Uniforms = make(map[string]float32)
 
 	r, g, bl, a := colorToFloats(initial)
-	b.setPrevColorUniforms(r, g, bl, a)
-	b.setNextColorUniforms(r, g, bl, a)
+	b.setPrevColorUniformsLocked(r, g, bl, a)
+	b.setNextColorUniformsLocked(r, g, bl, a)
 	b.shader.Uniforms["u_progress"] = 1.0
 	b.shader.Uniforms["u_scale"] = 1.0
 	b.shader.Uniforms["u_radius"] = radius
@@ -178,7 +178,7 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 		return
 	}
 
-	shouldRestart := b.progress < 1.0 && b.BaseWidget.Visible()
+	shouldRestart := b.shader != nil && b.progress < 1.0 && b.BaseWidget.Visible()
 	b.mu.Unlock()
 
 	if shouldRestart {
@@ -189,29 +189,33 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 func (b *PixelatedBackground) SnapColor(next color.Color) {
 	b.mu.Lock()
 	b.stopLocked()
-	b.prevColor = next
-	b.currentColor = next
+	b.prev = next
+	b.current = next
 	b.progress = 1.0
+	if b.shader != nil {
+		b.updateScaleLocked()
+		r, g, bl, a := colorToFloats(next)
+		b.setPrevColorUniformsLocked(r, g, bl, a)
+		b.setNextColorUniformsLocked(r, g, bl, a)
+		b.shader.Uniforms["u_progress"] = 1.0
+	}
+	shader := b.shader
 	b.mu.Unlock()
 
-	b.updateScale()
-
-	r, g, bl, a := colorToFloats(next)
-	b.setPrevColorUniforms(r, g, bl, a)
-	b.setNextColorUniforms(r, g, bl, a)
-	b.shader.Uniforms["u_progress"] = 1.0
-	b.shader.Refresh()
+	if shader != nil {
+		shader.Refresh()
+	}
 }
 
 func (b *PixelatedBackground) SetColor(next color.Color) {
 	b.mu.Lock()
-	if colorsEqual(b.currentColor, next) {
+	if b.shader == nil || colorsEqual(b.current, next) {
 		b.mu.Unlock()
 		return
 	}
 	b.stopLocked()
-	b.prevColor = b.currentColor
-	b.currentColor = next
+	b.prev = b.current
+	b.current = next
 	b.progress = 0.0
 
 	if !b.BaseWidget.Visible() || b.paused {
@@ -228,41 +232,56 @@ func (b *PixelatedBackground) startAnim() {
 	b.mu.Lock()
 	b.stopLocked()
 
+	if b.shader == nil {
+		b.mu.Unlock()
+		return
+	}
+
 	if !JX.TryAcquireAnimSlot() {
-		next := b.currentColor
+		next := b.current
 		b.mu.Unlock()
 		b.SnapColor(next)
 		return
 	}
 	b.hasSlot = true
 
-	prev := b.prevColor
-	next := b.currentColor
-	dur := b.duration
-	b.mu.Unlock()
-
-	b.updateScale()
-
-	pr, pg, pb, pa := colorToFloats(prev)
-	nr, ng, nb, na := colorToFloats(next)
-	b.setPrevColorUniforms(pr, pg, pb, pa)
-	b.setNextColorUniforms(nr, ng, nb, na)
+	b.updateScaleLocked()
+	pr, pg, pb, pa := colorToFloats(b.prev)
+	nr, ng, nb, na := colorToFloats(b.current)
+	b.setPrevColorUniformsLocked(pr, pg, pb, pa)
+	b.setNextColorUniformsLocked(nr, ng, nb, na)
 	b.shader.Uniforms["u_progress"] = 0.0
+	dur := b.duration
+	shader := b.shader
 
-	b.anim = fyne.NewAnimation(dur, func(t float32) {
+	anim := fyne.NewAnimation(dur, func(t float32) {
 		b.mu.Lock()
+		if b.shader == nil {
+			if b.hasSlot {
+				JX.ReleaseAnimSlot()
+				b.hasSlot = false
+			}
+			b.mu.Unlock()
+			return
+		}
 		b.progress = t
 		if t >= 1.0 && b.hasSlot {
 			JX.ReleaseAnimSlot()
 			b.hasSlot = false
 		}
+		b.shader.Uniforms["u_progress"] = t
+		s := b.shader
 		b.mu.Unlock()
 
-		b.shader.Uniforms["u_progress"] = t
-		b.shader.Refresh()
+		s.Refresh()
 	})
-	b.anim.Curve = fyne.AnimationEaseInOut
-	b.anim.Start()
+	anim.Curve = fyne.AnimationEaseInOut
+	b.anim = anim
+	b.mu.Unlock()
+
+	if shader != nil {
+		anim.Start()
+	}
 }
 
 func (b *PixelatedBackground) stopLocked() {
@@ -277,21 +296,32 @@ func (b *PixelatedBackground) stopLocked() {
 }
 
 func (b *PixelatedBackground) updateScale() {
-	if c := fyne.CurrentApp().Driver().CanvasForObject(b.shader); c != nil {
-		scale := c.Scale()
-		b.shader.Uniforms["u_scale"] = scale
-		b.shader.Uniforms["u_radius"] = b.radius * scale
+	b.mu.Lock()
+	b.updateScaleLocked()
+	b.mu.Unlock()
+}
+
+func (b *PixelatedBackground) updateScaleLocked() {
+	if b.shader == nil {
+		return
+	}
+	if app := fyne.CurrentApp(); app != nil && app.Driver() != nil {
+		if c := app.Driver().CanvasForObject(b.shader); c != nil {
+			scale := c.Scale()
+			b.shader.Uniforms["u_scale"] = scale
+			b.shader.Uniforms["u_radius"] = b.radius * scale
+		}
 	}
 }
 
-func (b *PixelatedBackground) setPrevColorUniforms(r, g, bl, a float32) {
+func (b *PixelatedBackground) setPrevColorUniformsLocked(r, g, bl, a float32) {
 	b.shader.Uniforms["u_prevR"] = r
 	b.shader.Uniforms["u_prevG"] = g
 	b.shader.Uniforms["u_prevB"] = bl
 	b.shader.Uniforms["u_prevA"] = a
 }
 
-func (b *PixelatedBackground) setNextColorUniforms(r, g, bl, a float32) {
+func (b *PixelatedBackground) setNextColorUniformsLocked(r, g, bl, a float32) {
 	b.shader.Uniforms["u_nextR"] = r
 	b.shader.Uniforms["u_nextG"] = g
 	b.shader.Uniforms["u_nextB"] = bl
@@ -312,19 +342,57 @@ func (b *PixelatedBackground) Hide() {
 func (b *PixelatedBackground) Destroy() {
 	b.Hide()
 	JX.UnregisterAnim(b)
+	b.mu.Lock()
+	if b.shader != nil {
+		b.shader.Uniforms = nil
+		b.shader = nil
+	}
+	b.mu.Unlock()
+	b.ExtendBaseWidget(nil)
 }
 
 type pixelatedBgRenderer struct{ bg *PixelatedBackground }
 
 func (r *pixelatedBgRenderer) Layout(size fyne.Size) {
 	r.bg.updateScale()
-	r.bg.shader.Resize(size)
+	r.bg.mu.Lock()
+	s := r.bg.shader
+	r.bg.mu.Unlock()
+	if s != nil {
+		s.Resize(size)
+	}
 }
-func (r *pixelatedBgRenderer) MinSize() fyne.Size { return r.bg.shader.MinSize() }
-func (r *pixelatedBgRenderer) Refresh()           { r.bg.updateScale(); r.bg.shader.Refresh() }
+
+func (r *pixelatedBgRenderer) MinSize() fyne.Size {
+	r.bg.mu.Lock()
+	s := r.bg.shader
+	r.bg.mu.Unlock()
+	if s == nil {
+		return fyne.Size{}
+	}
+	return s.MinSize()
+}
+
+func (r *pixelatedBgRenderer) Refresh() {
+	r.bg.updateScale()
+	r.bg.mu.Lock()
+	s := r.bg.shader
+	r.bg.mu.Unlock()
+	if s != nil {
+		s.Refresh()
+	}
+}
+
 func (r *pixelatedBgRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.bg.shader}
+	r.bg.mu.Lock()
+	s := r.bg.shader
+	r.bg.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	return []fyne.CanvasObject{s}
 }
+
 func (r *pixelatedBgRenderer) Destroy() {
 	r.bg.Destroy()
 }

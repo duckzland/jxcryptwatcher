@@ -197,6 +197,11 @@ func TestPanelDataIsValueIncrease(t *testing.T) {
 	p := NewPanelData()
 	p.Init()
 
+	// Initial state → no change
+	if p.IsValueIncrease() != JC.VALUE_NO_CHANGE {
+		t.Error("Expected VALUE_NO_CHANGE after Init")
+	}
+
 	// Old = 0.5, New = 0.6 → increase
 	p.Set("1-2-0.5-BTC-ETH-4|0.5")
 	p.Set("1-2-0.5-BTC-ETH-4|0.6")
@@ -210,10 +215,11 @@ func TestPanelDataIsValueIncrease(t *testing.T) {
 		t.Error("Expected VALUE_DECREASE")
 	}
 
-	// Old = 0.5, New = 0.5 → no change
+	// Old = 0.6, New = 0.5 → identical value should not mutate key or oldKey
 	p.Set("1-2-0.5-BTC-ETH-4|0.5")
-	if p.IsValueIncrease() != JC.VALUE_NO_CHANGE {
-		t.Error("Expected VALUE_NO_CHANGE")
+	if p.GetValueString() != "0.5" || p.GetOldValueString() != "0.6" {
+		t.Errorf("Expected value=0.5 and oldValue=0.6 to remain preserved, got value=%s oldValue=%s",
+			p.GetValueString(), p.GetOldValueString())
 	}
 }
 
@@ -364,7 +370,11 @@ func TestPanelDataUpdateAndUpdateRate(t *testing.T) {
 func TestPanelDataWatcherIntegration(t *testing.T) {
 	panelDataTurnOffLogs()
 	t.Setenv("FYNE_STORAGE", t.TempDir())
-	test.NewApp()
+	JC.App = test.NewApp()
+	defer func() {
+		JC.App.Quit()
+		JC.App = nil
+	}()
 
 	p := NewPanelData()
 	p.Init()

@@ -65,7 +65,7 @@ func (nf *NumbersFlow) SetPaused(paused bool) {
 		return
 	}
 
-	shouldRestart := nf.prev != "" && nf.prev != nf.current && nf.BaseWidget.Visible()
+	shouldRestart := nf.target != nil && nf.prev != "" && nf.prev != nf.current && nf.BaseWidget.Visible()
 	begin := nf.prev
 	end := nf.current
 	nf.mu.Unlock()
@@ -94,40 +94,58 @@ func (nf *NumbersFlow) SetPrefixSuffix(prefix, suffix string) {
 }
 
 func (nf *NumbersFlow) SetTextSize(size float32) {
-	if nf.target != nil {
-		nf.target.SetTextSize(size)
-		nf.Resize(nf.target.MinSize())
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	if target != nil {
+		target.SetTextSize(size)
+		nf.Resize(target.MinSize())
 	}
 }
 
 func (nf *NumbersFlow) SetColor(col color.Color) {
-	if nf.target != nil {
-		nf.target.SetColor(col)
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	if target != nil {
+		target.SetColor(col)
 	}
 }
 
 func (nf *NumbersFlow) SetAlpha(a uint8) {
-	if nf.target != nil {
-		nf.target.SetAlpha(a)
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	if target != nil {
+		target.SetAlpha(a)
 	}
 }
 
 func (nf *NumbersFlow) GetText() string {
-	if nf.target == nil {
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	if target == nil {
 		return ""
 	}
-	return nf.target.GetText()
+	return target.GetText()
 }
 
 func (nf *NumbersFlow) MinSize() fyne.Size {
-	if nf.target == nil {
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	if target == nil {
 		return fyne.Size{}
 	}
-	return nf.target.MinSize()
+	return target.MinSize()
 }
 
 func (nf *NumbersFlow) Visible() bool {
-	return nf.BaseWidget.Visible() && nf.target != nil && nf.target.Visible()
+	nf.mu.Lock()
+	target := nf.target
+	nf.mu.Unlock()
+	return nf.BaseWidget.Visible() && target != nil && target.Visible()
 }
 
 func (nf *NumbersFlow) SetText(t string) {
@@ -140,6 +158,7 @@ func (nf *NumbersFlow) SetText(t string) {
 	nf.current = t
 	prefix := nf.prefix
 	suffix := nf.suffix
+	target := nf.target
 	nf.mu.Unlock()
 
 	if t == "" {
@@ -148,13 +167,13 @@ func (nf *NumbersFlow) SetText(t string) {
 		nf.Show()
 	}
 
-	if nf.target != nil {
+	if target != nil {
 		if t == "" {
-			nf.target.SetText("")
+			target.SetText("")
 		} else {
-			nf.target.SetText(prefix + t + suffix)
+			target.SetText(prefix + t + suffix)
 		}
-		nf.Resize(nf.target.MinSize())
+		nf.Resize(target.MinSize())
 	}
 }
 
@@ -189,6 +208,11 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 	if nf.cancel != nil {
 		nf.cancel()
 		nf.cancel = nil
+	}
+
+	if nf.target == nil {
+		nf.mu.Unlock()
+		return
 	}
 
 	if !JX.TryAcquireAnimSlot() {
@@ -232,9 +256,15 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 					nf.mu.Unlock()
 
 					fyne.Do(func() {
-						if ctx.Err() == nil && nf.target != nil {
-							nf.target.SetText(prefix + end + suffix)
-							nf.Resize(nf.target.MinSize())
+						if ctx.Err() != nil {
+							return
+						}
+						nf.mu.Lock()
+						target := nf.target
+						nf.mu.Unlock()
+						if target != nil {
+							target.SetText(prefix + end + suffix)
+							nf.Resize(target.MinSize())
 						}
 					})
 					return
@@ -245,10 +275,17 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 
 				if stepStr != lastRendered {
 					lastRendered = stepStr
+					rendered := stepStr
 					fyne.Do(func() {
-						if ctx.Err() == nil && nf.target != nil {
-							nf.target.SetText(prefix + stepStr + suffix)
-							nf.Resize(nf.target.MinSize())
+						if ctx.Err() != nil {
+							return
+						}
+						nf.mu.Lock()
+						target := nf.target
+						nf.mu.Unlock()
+						if target != nil {
+							target.SetText(prefix + rendered + suffix)
+							nf.Resize(target.MinSize())
 						}
 					})
 				}
@@ -274,11 +311,13 @@ func (nf *NumbersFlow) Hide() {
 func (nf *NumbersFlow) Destroy() {
 	nf.Hide()
 	JX.UnregisterAnim(nf)
+	nf.mu.Lock()
 	nf.target = nil
 	nf.prev = ""
 	nf.current = ""
 	nf.prefix = ""
 	nf.suffix = ""
+	nf.mu.Unlock()
 	nf.ExtendBaseWidget(nil)
 }
 
@@ -287,8 +326,11 @@ type numbersFlowRenderer struct {
 }
 
 func (r *numbersFlowRenderer) Layout(size fyne.Size) {
-	if r.nf.target != nil {
-		r.nf.target.Resize(size)
+	r.nf.mu.Lock()
+	target := r.nf.target
+	r.nf.mu.Unlock()
+	if target != nil {
+		target.Resize(size)
 	}
 }
 
@@ -297,16 +339,22 @@ func (r *numbersFlowRenderer) MinSize() fyne.Size {
 }
 
 func (r *numbersFlowRenderer) Refresh() {
-	if r.nf.target != nil {
-		r.nf.target.Refresh()
+	r.nf.mu.Lock()
+	target := r.nf.target
+	r.nf.mu.Unlock()
+	if target != nil {
+		target.Refresh()
 	}
 }
 
 func (r *numbersFlowRenderer) Objects() []fyne.CanvasObject {
-	if r.nf.target == nil {
+	r.nf.mu.Lock()
+	target := r.nf.target
+	r.nf.mu.Unlock()
+	if target == nil {
 		return nil
 	}
-	return []fyne.CanvasObject{r.nf.target}
+	return []fyne.CanvasObject{target}
 }
 
 func (r *numbersFlowRenderer) Destroy() {
