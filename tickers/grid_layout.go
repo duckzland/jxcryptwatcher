@@ -25,7 +25,7 @@ func (g *tickerGridLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		return
 	}
 
-	if len(objects) == 0 {
+	if len(objects) == 0 || size.Width <= 0 {
 		return
 	}
 

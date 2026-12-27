@@ -162,6 +162,11 @@ func updateTickerDisplay() bool {
 		return false
 	}
 
+	if JA.UseStatus().IsPaused() {
+		JC.Logln("Unable to refresh tickers: app is paused")
+		return false
+	}
+
 	recentUpdates := JT.UseTickerCache().GetRecentUpdates()
 	if recentUpdates == nil || len(recentUpdates) == 0 {
 		JC.Logln("Unable to refresh tickers: No recent ticker rates update available")

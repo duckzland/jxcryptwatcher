@@ -26,16 +26,17 @@ type FlowTarget interface {
 
 type NumbersFlow struct {
 	widget.BaseWidget
-	mu       sync.Mutex
-	target   FlowTarget
-	prev     string
-	current  string
-	prefix   string
-	suffix   string
-	duration time.Duration
-	paused   bool
-	running  bool
-	cancel   context.CancelFunc
+	mu        sync.Mutex
+	target    FlowTarget
+	prev      string
+	current   string
+	prefix    string
+	suffix    string
+	duration  time.Duration
+	paused    bool
+	running   bool
+	destroyed bool
+	cancel    context.CancelFunc
 }
 
 func NewNumbersFlow(target FlowTarget) *NumbersFlow {
@@ -50,7 +51,7 @@ func NewNumbersFlow(target FlowTarget) *NumbersFlow {
 
 func (nf *NumbersFlow) SetPaused(paused bool) {
 	nf.mu.Lock()
-	if nf.paused == paused {
+	if nf.paused == paused || nf.destroyed {
 		nf.mu.Unlock()
 		return
 	}
@@ -68,10 +69,21 @@ func (nf *NumbersFlow) SetPaused(paused bool) {
 	shouldRestart := nf.target != nil && nf.prev != "" && nf.prev != nf.current && nf.BaseWidget.Visible()
 	begin := nf.prev
 	end := nf.current
+	prefix := nf.prefix
+	suffix := nf.suffix
+	target := nf.target
 	nf.mu.Unlock()
 
 	if shouldRestart {
 		nf.startFlow(begin, end)
+	} else if target != nil {
+		if end == "" {
+			target.SetText("")
+		} else {
+			target.SetText(prefix + end + suffix)
+		}
+		nf.Resize(target.MinSize())
+		nf.Refresh()
 	}
 }
 
@@ -150,6 +162,10 @@ func (nf *NumbersFlow) Visible() bool {
 
 func (nf *NumbersFlow) SetText(t string) {
 	nf.mu.Lock()
+	if nf.destroyed {
+		nf.mu.Unlock()
+		return
+	}
 	if nf.cancel != nil {
 		nf.cancel()
 		nf.cancel = nil
@@ -160,12 +176,6 @@ func (nf *NumbersFlow) SetText(t string) {
 	suffix := nf.suffix
 	target := nf.target
 	nf.mu.Unlock()
-
-	if t == "" {
-		nf.Hide()
-	} else {
-		nf.Show()
-	}
 
 	if target != nil {
 		if t == "" {
@@ -179,7 +189,7 @@ func (nf *NumbersFlow) SetText(t string) {
 
 func (nf *NumbersFlow) SetValue(nextValue string) {
 	nf.mu.Lock()
-	if nf.target == nil || nf.current == nextValue {
+	if nf.destroyed || nf.target == nil || nf.current == nextValue {
 		nf.mu.Unlock()
 		return
 	}
@@ -210,7 +220,7 @@ func (nf *NumbersFlow) startFlow(begin, end string) {
 		nf.cancel = nil
 	}
 
-	if nf.target == nil {
+	if nf.destroyed || nf.target == nil {
 		nf.mu.Unlock()
 		return
 	}
@@ -312,6 +322,7 @@ func (nf *NumbersFlow) Destroy() {
 	nf.Hide()
 	JX.UnregisterAnim(nf)
 	nf.mu.Lock()
+	nf.destroyed = true
 	nf.target = nil
 	nf.prev = ""
 	nf.current = ""
@@ -358,7 +369,12 @@ func (r *numbersFlowRenderer) Objects() []fyne.CanvasObject {
 }
 
 func (r *numbersFlowRenderer) Destroy() {
-	r.nf.Hide()
+	r.nf.mu.Lock()
+	if r.nf.cancel != nil {
+		r.nf.cancel()
+		r.nf.cancel = nil
+	}
+	r.nf.mu.Unlock()
 }
 
 func lerpNumberFlow(startValue, targetValue string, t float64) string {

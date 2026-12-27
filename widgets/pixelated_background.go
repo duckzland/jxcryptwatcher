@@ -188,6 +188,9 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 		b.releaseShaderLocked()
 		rect := b.rect
 		cur := b.currentColor
+		if rect != nil {
+			rect.FillColor = cur
+		}
 		b.mu.Unlock()
 
 		if rect != nil {
@@ -209,10 +212,15 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 	}
 
 	shouldRestart := b.progress < 1.0 && b.BaseWidget.Visible()
+	if b.rect != nil {
+		b.rect.FillColor = b.currentColor
+	}
 	b.mu.Unlock()
 
 	if shouldRestart {
 		b.startAnim()
+	} else {
+		b.safeRefresh()
 	}
 }
 
@@ -224,6 +232,9 @@ func (b *PixelatedBackground) SnapColor(next color.Color) {
 	b.currentColor = next
 	b.progress = 1.0
 	rect := b.rect
+	if rect != nil {
+		rect.FillColor = next
+	}
 	b.mu.Unlock()
 
 	if rect != nil {
@@ -412,6 +423,12 @@ func (b *PixelatedBackground) setNextColorUniformsLocked(r, g, bl, a float32) {
 }
 
 func (b *PixelatedBackground) CreateRenderer() fyne.WidgetRenderer {
+	b.mu.Lock()
+	if b.rect != nil {
+		b.rect.FillColor = b.currentColor
+		b.rect.CornerRadius = b.radius
+	}
+	b.mu.Unlock()
 	return &pixelatedBgRenderer{bg: b}
 }
 
@@ -421,6 +438,9 @@ func (b *PixelatedBackground) Hide() {
 	b.releaseShaderLocked()
 	rect := b.rect
 	cur := b.currentColor
+	if rect != nil {
+		rect.FillColor = cur
+	}
 	b.mu.Unlock()
 
 	if rect != nil {
@@ -514,7 +534,13 @@ func (r *pixelatedBgRenderer) Objects() []fyne.CanvasObject {
 }
 
 func (r *pixelatedBgRenderer) Destroy() {
-	r.bg.Destroy()
+	r.bg.mu.Lock()
+	r.bg.stopLocked()
+	r.bg.releaseShaderLocked()
+	if r.bg.rect != nil {
+		r.bg.rect.FillColor = r.bg.currentColor
+	}
+	r.bg.mu.Unlock()
 }
 
 func colorToFloats(c color.Color) (float32, float32, float32, float32) {

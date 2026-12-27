@@ -13,13 +13,12 @@ import (
 
 type panelContainer struct {
 	widget.BaseWidget
-	Objects          []fyne.CanvasObject
-	layout           *panelGridLayout
-	position         fyne.Position
-	dragging         bool
-	dragCursorOffset fyne.Position
-	fps              time.Duration
-	activeAction     *panelDisplay
+	Objects      []fyne.CanvasObject
+	layout       *panelGridLayout
+	position     fyne.Position
+	dragging     bool
+	fps          time.Duration
+	activeAction *panelDisplay
 }
 
 func (c *panelContainer) Add(obj fyne.CanvasObject) {
