@@ -16,6 +16,7 @@ fetcher/*
 data_json
 data_json/*
 static/windows/rsrc_windows*
+static/windows/winres.json
 static/rsrc_windows*
 static/jxwatcher.zip
 static/android-ndk*
