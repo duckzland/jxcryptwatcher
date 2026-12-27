@@ -56,14 +56,15 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 	w := test.NewWindow(nil)
 	defer w.Close()
 
-	JC.RegisterAnimationManager().Init(4)
-	JC.UseAnimations().Resume()
-
 	for range 3 {
 		runtime.GC()
 		time.Sleep(30 * time.Millisecond)
 	}
 	baseGoroutines := runtime.NumGoroutine()
+
+	JC.RegisterWorkerManager().Init()
+	JC.RegisterAnimationManager().Init(4)
+	JC.UseAnimations().Resume()
 
 	palette := []color.Color{
 		color.RGBA{R: 15, G: 79, B: 52, A: 255},
@@ -146,6 +147,11 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 	gcAndSettle()
 	var afterRound2 runtime.MemStats
 	runtime.ReadMemStats(&afterRound2)
+
+	// Tear down the 4 animation workers and workerManager before measuring final goroutines
+	JC.UseAnimations().Destroy()
+	JC.UseWorker().Destroy()
+	gcAndSettle()
 
 	endGoroutines := runtime.NumGoroutine()
 	steadyDeltaKB := (int64(afterRound2.HeapAlloc) - int64(afterRound1.HeapAlloc)) / 1024

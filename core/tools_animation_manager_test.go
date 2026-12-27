@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type mockAnim struct {
@@ -27,30 +28,58 @@ func countAnimRegistry(am *animationManager) int {
 	return count
 }
 
-func TestControllerThrottleAndLifecycle(t *testing.T) {
+func TestControllerQueueAndLifecycle(t *testing.T) {
+	wm := RegisterWorkerManager()
+	wm.Init()
+	defer wm.Destroy()
+
 	am := RegisterAnimationManager()
 	am.Init(2)
 
-	// Concurrency cap: only 2 slots can be acquired simultaneously
-	if !am.TryAcquireSlot() {
-		t.Fatal("expected slot 1 to succeed")
-	}
-	if !am.TryAcquireSlot() {
-		t.Fatal("expected slot 2 to succeed")
-	}
-	if am.TryAcquireSlot() {
-		t.Fatal("expected slot 3 to be throttled")
+	// Concurrency cap + FIFO queue: max 2 run simultaneously, remaining 2 queue up and finish
+	var active atomic.Int32
+	var maxSeen atomic.Int32
+	var completed atomic.Int32
+	gate := make(chan struct{})
+	var allDone sync.WaitGroup
+
+	for i := 0; i < 4; i++ {
+		allDone.Add(1)
+		anim := &mockAnim{id: i}
+		am.Enqueue(anim, func() {
+			defer allDone.Done()
+			cur := active.Add(1)
+			for {
+				prev := maxSeen.Load()
+				if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			<-gate
+			active.Add(-1)
+			completed.Add(1)
+		})
 	}
 
-	am.ReleaseSlot()
-	if !am.TryAcquireSlot() {
-		t.Fatal("expected slot to be available after release")
+	// Wait until 2 workers are actively running
+	deadline := time.Now().Add(time.Second)
+	for active.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
-	am.ReleaseSlot()
-	am.ReleaseSlot()
+	if active.Load() != 2 {
+		t.Fatalf("expected 2 active animations, got %d", active.Load())
+	}
 
-	// Extra releases must never block or panic
-	am.ReleaseSlot()
+	// Release all tasks and verify all 4 complete without exceeding max concurrency of 2
+	close(gate)
+	allDone.Wait()
+
+	if completed.Load() != 4 {
+		t.Fatalf("expected all 4 queued animations to complete, got %d", completed.Load())
+	}
+	if maxSeen.Load() > 2 {
+		t.Fatalf("expected max concurrency <= 2, saw %d", maxSeen.Load())
+	}
 
 	// Registry + Pause / Resume / Destroy
 	a1 := &mockAnim{id: 1}
@@ -61,9 +90,6 @@ func TestControllerThrottleAndLifecycle(t *testing.T) {
 	am.Pause()
 	if !a1.paused.Load() || !a2.paused.Load() {
 		t.Fatal("expected all registered animations to be paused")
-	}
-	if am.TryAcquireSlot() {
-		t.Fatal("expected TryAcquireSlot to return false while paused")
 	}
 
 	// Registering while already paused must immediately pause the new item
@@ -86,42 +112,64 @@ func TestControllerThrottleAndLifecycle(t *testing.T) {
 		t.Fatalf("expected empty registry after Destroy, got %d", remaining)
 	}
 
-	// Resume must remain blocked after Destroy
-	am.Resume()
-	if am.TryAcquireSlot() {
-		t.Fatal("expected TryAcquireSlot to return false after Destroy")
+	// Enqueueing after Destroy must immediately destroy the animation and not run
+	a4 := &mockAnim{id: 4}
+	ranAfterDestroy := atomic.Bool{}
+	am.Enqueue(a4, func() {
+		ranAfterDestroy.Store(true)
+	})
+	if !a4.destroyed.Load() {
+		t.Fatal("expected anim enqueued after Destroy to be destroyed immediately")
+	}
+	if ranAfterDestroy.Load() {
+		t.Fatal("expected task enqueued after Destroy not to run")
 	}
 
 	// Registering after Destroy must immediately destroy the new item
-	a4 := &mockAnim{id: 4}
-	am.Register(a4)
-	if !a4.destroyed.Load() {
+	a5 := &mockAnim{id: 5}
+	am.Register(a5)
+	if !a5.destroyed.Load() {
 		t.Fatal("expected item registered after Destroy to be destroyed immediately")
 	}
 }
 
 func TestControllerConcurrentHammer(t *testing.T) {
+	wm := RegisterWorkerManager()
+	wm.Init()
+	defer wm.Destroy()
+
 	am := RegisterAnimationManager()
 	am.Init(4)
+	defer am.Destroy()
 
 	var wg sync.WaitGroup
+	var taskWg sync.WaitGroup
+
 	for i := range 50 {
 		wg.Add(1)
+		taskWg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			m := &mockAnim{id: id}
-			am.Register(m)
-			if am.TryAcquireSlot() {
-				am.ReleaseSlot()
-			}
+			am.Enqueue(m, func() {
+				defer taskWg.Done()
+				time.Sleep(time.Millisecond)
+			})
 			if id%2 == 0 {
 				am.Pause()
 				am.Resume()
 			}
-			am.Unregister(m)
 		}(i)
 	}
+
 	wg.Wait()
+	taskWg.Wait()
+
+	// Give workers a brief moment to run deferred Unregister after taskWg.Done()
+	deadline := time.Now().Add(time.Second)
+	for countAnimRegistry(am) > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	if remaining := countAnimRegistry(am); remaining != 0 {
 		t.Fatalf("leaked %d registry items under concurrency", remaining)

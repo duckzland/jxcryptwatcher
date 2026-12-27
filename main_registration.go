@@ -905,11 +905,7 @@ func registerDispatcher() {
 
 	JC.RegisterDispatcher().Init()
 
-	if JC.IsMobile {
-		JC.RegisterAnimationManager().Init(JC.MaximumThreads(4) * 2)
-	} else {
-		JC.RegisterAnimationManager().Init(JC.MaximumThreads(6) * 2)
-	}
+	JC.RegisterAnimationManager().Init(10)
 }
 
 func registerCache() {
