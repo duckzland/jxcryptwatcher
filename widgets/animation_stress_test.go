@@ -23,8 +23,6 @@ type stressFlowTarget struct {
 	text string
 }
 
-// serializedUIDriver wraps Fyne's headless test.Driver so DoFromGoroutine executes
-// on a single serialized UI thread, matching real Desktop/Android Fyne behavior.
 type serializedUIDriver struct {
 	fyne.Driver
 	uiMu sync.Mutex
@@ -180,7 +178,6 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 	var afterRound2 runtime.MemStats
 	runtime.ReadMemStats(&afterRound2)
 
-	// Tear down the 4 animation workers and workerManager before measuring final goroutines
 	JC.UseAnimations().Destroy()
 	JC.UseWorker().Destroy()
 	gcAndSettle()
