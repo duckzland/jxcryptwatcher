@@ -3,6 +3,7 @@ package core
 import (
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,13 +125,13 @@ func TestWorkerUnitGetDelayOverride(t *testing.T) {
 }
 
 func TestWorkerUnitMultipleResets(t *testing.T) {
-	called := 0
+	var called atomic.Int32
 	w := NewWorkerUnit(
 		5,
 		nil,
 		func() int64 { return 10 },
 		func(payload any) bool {
-			called++
+			called.Add(1)
 			return true
 		},
 	)
@@ -144,7 +145,7 @@ func TestWorkerUnitMultipleResets(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	w.Stop()
 
-	if called == 0 {
+	if called.Load() == 0 {
 		t.Error("Expected function to be called across resets")
 	}
 }

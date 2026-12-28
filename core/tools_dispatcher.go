@@ -127,13 +127,11 @@ func (d *dispatcher) Submit(fn func()) {
 	default:
 	}
 }
-
 func (d *dispatcher) Destroy() {
-	if d.state.Is(STATE_DESTROYED) {
+	if !d.state.CompareAndChange(STATE_RUNNING, STATE_DESTROYED) &&
+		!d.state.CompareAndChange(STATE_PAUSED, STATE_DESTROYED) {
 		return
 	}
-
-	d.state.Change(STATE_DESTROYED)
 
 	d.cancel.Destroy()
 
@@ -141,7 +139,6 @@ func (d *dispatcher) Destroy() {
 
 	if d.queue != nil {
 		close(d.queue)
-		d.queue = nil
 	}
 }
 

@@ -23,6 +23,38 @@ type stressFlowTarget struct {
 	text string
 }
 
+// serializedUIDriver wraps Fyne's headless test.Driver so DoFromGoroutine executes
+// on a single serialized UI thread, matching real Desktop/Android Fyne behavior.
+type serializedUIDriver struct {
+	fyne.Driver
+	uiMu sync.Mutex
+}
+
+func (d *serializedUIDriver) DoFromGoroutine(fn func(), wait bool) {
+	d.uiMu.Lock()
+	defer d.uiMu.Unlock()
+	d.Driver.DoFromGoroutine(fn, wait)
+}
+
+type serializedUIApp struct {
+	fyne.App
+	drv *serializedUIDriver
+}
+
+func (a *serializedUIApp) Driver() fyne.Driver {
+	return a.drv
+}
+
+func newSerializedTestApp() fyne.App {
+	base := test.NewApp()
+	wrapped := &serializedUIApp{
+		App: base,
+		drv: &serializedUIDriver{Driver: base.Driver()},
+	}
+	fyne.SetCurrentApp(wrapped)
+	return wrapped
+}
+
 func newStressFlowTarget() *stressFlowTarget {
 	m := &stressFlowTarget{}
 	m.ExtendBaseWidget(m)
@@ -50,7 +82,7 @@ func (m *stressFlowTarget) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
-	app := test.NewApp()
+	app := newSerializedTestApp()
 	defer app.Quit()
 
 	w := test.NewWindow(nil)

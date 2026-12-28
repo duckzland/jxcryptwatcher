@@ -142,12 +142,6 @@ func (a *animationManager) Destroy() {
 		return
 	}
 
-	if wm := UseWorker(); wm != nil {
-		for _, key := range a.workerKeys {
-			wm.Deregister(key)
-		}
-	}
-
 	var items []PausableAnim
 	a.registry.Range(func(k, _ any) bool {
 		if item, ok := k.(PausableAnim); ok {
@@ -161,5 +155,13 @@ func (a *animationManager) Destroy() {
 	for _, item := range items {
 		item.Destroy()
 	}
+
+	if wm := UseWorker(); wm != nil {
+		for _, key := range a.workerKeys {
+			wm.Flush(key)
+			wm.Deregister(key)
+		}
+	}
+
 	Logln("Animations destroyed cleanly")
 }

@@ -29,8 +29,10 @@ type notificationDisplay struct {
 	pSize     fyne.Size
 	img       *canvas.Image
 	color     color.Color
+	paused    bool
 
-	fadeID atomic.Uint64
+	destroyed atomic.Bool
+	fadeID    atomic.Uint64
 }
 
 func (w *notificationDisplay) CreateRenderer() fyne.WidgetRenderer {
@@ -55,13 +57,29 @@ func (w *notificationDisplay) Visible() bool {
 	return w.BaseWidget.Visible() && w.text != JC.STRING_EMPTY
 }
 
-func (w *notificationDisplay) SetText(msg string) {
-	id := w.fadeID.Add(1)
-	if JC.IsShuttingDown() {
+func (w *notificationDisplay) SetPaused(paused bool) {
+	w.fadeID.Add(1)
+	if w.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if JC.IsShuttingDown() || w.fadeID.Load() != id {
+		if w.destroyed.Load() {
+			return
+		}
+		w.paused = paused
+		if paused && w.text != JC.STRING_EMPTY {
+			w.setTextUI(JC.STRING_EMPTY)
+		}
+	})
+}
+
+func (w *notificationDisplay) SetText(msg string) {
+	id := w.fadeID.Add(1)
+	if w.destroyed.Load() {
+		return
+	}
+	fyne.Do(func() {
+		if w.destroyed.Load() || w.fadeID.Load() != id {
 			return
 		}
 		w.setTextUI(msg)
@@ -69,6 +87,9 @@ func (w *notificationDisplay) SetText(msg string) {
 }
 
 func (w *notificationDisplay) setTextUI(msg string) {
+	if w.destroyed.Load() {
+		return
+	}
 	txt := JC.TruncateText(msg, w.pSize.Width, w.textSize, w.textStyle)
 	if txt == w.text {
 		w.SetAlpha(255)
@@ -96,7 +117,7 @@ func (w *notificationDisplay) GetText() string {
 
 func (w *notificationDisplay) ClearText() {
 	id := w.fadeID.Add(1)
-	if JC.IsShuttingDown() {
+	if w.destroyed.Load() {
 		return
 	}
 
@@ -105,25 +126,21 @@ func (w *notificationDisplay) ClearText() {
 		defer ticker.Stop()
 
 		for _, alpha := range fadeAlphas {
-			select {
-			case <-JC.ShutdownCtx.Done():
+			<-ticker.C
+			if w.destroyed.Load() || w.fadeID.Load() != id {
 				return
-			case <-ticker.C:
-				if JC.IsShuttingDown() || w.fadeID.Load() != id {
-					return
-				}
-				a := alpha
-				fyne.Do(func() {
-					if !JC.IsShuttingDown() && w.fadeID.Load() == id && w.Visible() {
-						w.SetAlpha(a)
-					}
-				})
 			}
+			a := alpha
+			fyne.Do(func() {
+				if !w.destroyed.Load() && !w.paused && w.fadeID.Load() == id && w.Visible() {
+					w.SetAlpha(a)
+				}
+			})
 		}
 
-		if !JC.IsShuttingDown() && w.fadeID.Load() == id {
+		if !w.destroyed.Load() && w.fadeID.Load() == id {
 			fyne.Do(func() {
-				if !JC.IsShuttingDown() && w.fadeID.Load() == id {
+				if !w.destroyed.Load() && w.fadeID.Load() == id {
 					w.setTextUI(JC.STRING_EMPTY)
 				}
 			})
@@ -132,7 +149,7 @@ func (w *notificationDisplay) ClearText() {
 }
 
 func (w *notificationDisplay) SetAlpha(a uint8) {
-	if w.img == nil {
+	if w.destroyed.Load() || w.img == nil {
 		return
 	}
 	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
@@ -142,7 +159,7 @@ func (w *notificationDisplay) SetAlpha(a uint8) {
 }
 
 func (w *notificationDisplay) SetColor(col color.Color) {
-	if w.img == nil {
+	if w.destroyed.Load() || w.img == nil {
 		return
 	}
 	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
@@ -152,7 +169,7 @@ func (w *notificationDisplay) SetColor(col color.Color) {
 }
 
 func (w *notificationDisplay) rasterize() {
-	if w.img == nil {
+	if w.destroyed.Load() || w.img == nil {
 		return
 	}
 
@@ -168,6 +185,21 @@ func (w *notificationDisplay) rasterize() {
 	w.img.SetMinSize(size)
 	w.img.Resize(size)
 	w.img.Refresh()
+}
+
+func (w *notificationDisplay) Destroy() {
+	if !w.destroyed.CompareAndSwap(false, true) {
+		return
+	}
+	w.fadeID.Add(1)
+	JC.UseAnimations().Unregister(w)
+
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		w.img = nil
+	})
 }
 
 func UseNotification() *notificationDisplay {
@@ -193,6 +225,7 @@ func NewNotificationDisplay() *notificationDisplay {
 	w.img.ScaleMode = canvas.ImageScaleSmooth
 
 	w.ExtendBaseWidget(w)
+	JC.UseAnimations().Register(w)
 
 	return w
 }

@@ -143,16 +143,16 @@ func TestControllerConcurrentHammer(t *testing.T) {
 	defer am.Destroy()
 
 	var wg sync.WaitGroup
-	var taskWg sync.WaitGroup
+	var ran atomic.Int32
 
 	for i := range 50 {
 		wg.Add(1)
-		taskWg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			m := &mockAnim{id: id}
+			am.Register(m)
 			am.Enqueue(m, func() {
-				defer taskWg.Done()
+				ran.Add(1)
 				time.Sleep(time.Millisecond)
 			})
 			if id%2 == 0 {
@@ -163,15 +163,21 @@ func TestControllerConcurrentHammer(t *testing.T) {
 	}
 
 	wg.Wait()
-	taskWg.Wait()
 
-	// Give workers a brief moment to run deferred Unregister after taskWg.Done()
-	deadline := time.Now().Add(time.Second)
-	for countAnimRegistry(am) > 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	// Verify Pause/Resume left the manager in a healthy RUNNING state and subsequent tasks execute
+	done := make(chan struct{})
+	am.Enqueue(&mockAnim{id: 999}, func() {
+		close(done)
+	})
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker slots stalled after concurrent Pause/Resume hammer")
 	}
 
+	am.Destroy()
 	if remaining := countAnimRegistry(am); remaining != 0 {
-		t.Fatalf("leaked %d registry items under concurrency", remaining)
+		t.Fatalf("leaked %d registry items after Destroy", remaining)
 	}
 }

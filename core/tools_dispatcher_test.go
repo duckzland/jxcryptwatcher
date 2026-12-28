@@ -177,8 +177,15 @@ func TestDispatcherDestroy(t *testing.T) {
 
 	d.Destroy()
 
-	if d.queue != nil {
-		t.Error("Expected queue to be nil after destroy")
+	if !d.state.Is(STATE_DESTROYED) {
+		t.Error("Expected dispatcher state to be STATE_DESTROYED after destroy")
+	}
+
+	// Verify queue channel was closed (any buffered items drain and channel reports closed)
+	for range d.queue {
+	}
+	if _, ok := <-d.queue; ok {
+		t.Error("Expected queue channel to be closed after destroy")
 	}
 
 	// ctx should be nil after destroy

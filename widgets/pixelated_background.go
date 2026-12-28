@@ -123,7 +123,7 @@ type PixelatedBackground struct {
 	currColor color.Color
 	paused    bool
 	animating bool
-	destroyed bool
+	destroyed atomic.Bool
 	rect      *canvas.Rectangle
 	shader    *canvas.Shader
 	radius    float32
@@ -163,7 +163,7 @@ func (b *PixelatedBackground) detachShaderUI() {
 	}
 	sh := b.shader
 	b.shader = nil
-	if !JC.IsMobile && !b.destroyed && !b.paused {
+	if !JC.IsMobile && !b.destroyed.Load() && !b.paused {
 		pixelShaderPool.Put(sh)
 	}
 }
@@ -171,7 +171,7 @@ func (b *PixelatedBackground) detachShaderUI() {
 func (b *PixelatedBackground) paintSolidUI(col color.Color) {
 	b.animating = false
 	b.detachShaderUI()
-	if b.destroyed || b.rect == nil {
+	if b.destroyed.Load() || b.rect == nil {
 		return
 	}
 	b.rect.FillColor = col
@@ -183,14 +183,13 @@ func (b *PixelatedBackground) paintSolidUI(col color.Color) {
 
 func (b *PixelatedBackground) SetPaused(paused bool) {
 	b.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if b.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if b.destroyed {
+		if b.destroyed.Load() {
 			return
 		}
-
 		b.paused = paused
 		b.paintSolidUI(b.currColor)
 	})
@@ -198,11 +197,11 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 
 func (b *PixelatedBackground) SnapColor(next color.Color) {
 	id := b.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if b.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if b.destroyed || b.runID.Load() != id {
+		if b.destroyed.Load() || b.runID.Load() != id {
 			return
 		}
 		b.currColor = next
@@ -212,11 +211,11 @@ func (b *PixelatedBackground) SnapColor(next color.Color) {
 
 func (b *PixelatedBackground) SetColor(next color.Color) {
 	id := b.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if b.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if b.destroyed || b.runID.Load() != id || colorsEqual(b.currColor, next) {
+		if b.destroyed.Load() || b.runID.Load() != id || colorsEqual(b.currColor, next) {
 			return
 		}
 
@@ -224,7 +223,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		wasAnimating := b.animating
 		b.currColor = next
 
-		if wasAnimating || b.paused || !b.BaseWidget.Visible() || b.rect == nil || JC.IsShuttingDown() {
+		if wasAnimating || b.paused || !b.BaseWidget.Visible() || b.rect == nil {
 			b.paintSolidUI(next)
 			return
 		}
@@ -255,10 +254,6 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		u["u_nextB"] = nb
 		u["u_nextA"] = na
 		u["u_progress"] = 0.0
-		u["u_scale"] = scale
-		u["u_radius"] = b.radius * scale
-		u["u_width"] = b.rect.Size().Width * scale
-		u["u_height"] = b.rect.Size().Height * scale
 
 		b.shader = sh
 		b.animating = true
@@ -273,7 +268,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 			started := false
 
 			for range ticker.C {
-				if JC.IsShuttingDown() || b.runID.Load() != id {
+				if b.destroyed.Load() || b.runID.Load() != id {
 					return
 				}
 
@@ -285,7 +280,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 				t := float32(time.Since(start)) / float32(dur)
 				if t >= 0.99 {
 					fyne.Do(func() {
-						if !JC.IsShuttingDown() && b.runID.Load() == id {
+						if !b.destroyed.Load() && b.runID.Load() == id {
 							b.paintSolidUI(next)
 						}
 					})
@@ -293,7 +288,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 				}
 
 				fyne.Do(func() {
-					if JC.IsShuttingDown() || b.destroyed || b.paused || !b.animating || b.runID.Load() != id || b.shader == nil {
+					if b.destroyed.Load() || b.paused || !b.animating || b.runID.Load() != id || b.shader == nil {
 						return
 					}
 					b.shader.Uniforms["u_progress"] = t
@@ -302,17 +297,16 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 				})
 			}
 		})
-
 	})
 }
 
 func (b *PixelatedBackground) Hide() {
 	id := b.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if b.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if b.destroyed || b.runID.Load() != id {
+		if b.destroyed.Load() || b.runID.Load() != id {
 			return
 		}
 		b.paintSolidUI(b.currColor)
@@ -321,18 +315,13 @@ func (b *PixelatedBackground) Hide() {
 }
 
 func (b *PixelatedBackground) Destroy() {
+	if !b.destroyed.CompareAndSwap(false, true) {
+		return
+	}
 	b.runID.Add(1)
 	JC.UseAnimations().Unregister(b)
 
-	if JC.IsShuttingDown() {
-		return
-	}
 	fyne.Do(func() {
-
-		if b.destroyed {
-			return
-		}
-		b.destroyed = true
 		b.animating = false
 		b.detachShaderUI()
 		b.rect = nil
@@ -360,8 +349,6 @@ func (r *pixelatedBgRenderer) Layout(size fyne.Size) {
 		if r.bg.shader.Uniforms != nil {
 			r.bg.shader.Uniforms["u_scale"] = scale
 			r.bg.shader.Uniforms["u_radius"] = r.bg.radius * scale
-			r.bg.shader.Uniforms["u_width"] = size.Width * scale
-			r.bg.shader.Uniforms["u_height"] = size.Height * scale
 		}
 
 	}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -54,7 +55,7 @@ func TestWorkerCallImmediate(t *testing.T) {
 }
 
 func TestWorkerCallDebounced(t *testing.T) {
-	var callCount int
+	var callCount atomic.Int32
 	RegisterDebouncer().Init()
 	w := &worker{}
 	w.Init()
@@ -62,7 +63,7 @@ func TestWorkerCallDebounced(t *testing.T) {
 		nil,
 		func() int64 { return 50 },
 		func(payload any) bool {
-			callCount++
+			callCount.Add(1)
 			return true
 		},
 		func() bool { return true },
@@ -71,21 +72,21 @@ func TestWorkerCallDebounced(t *testing.T) {
 	w.Call("debounced", CallDebounced)
 	w.Call("debounced", CallDebounced)
 	time.Sleep(60 * time.Millisecond)
-	if callCount != 1 {
-		t.Errorf("Expected debounced call once, got %d", callCount)
+	if c := callCount.Load(); c != 1 {
+		t.Errorf("Expected debounced call once, got %d", c)
 	}
 	stopWorker(w, "debounced", 100)
 }
 
 func TestWorkerPushFlushReset(t *testing.T) {
-	called := false
+	var called atomic.Bool
 	w := &worker{}
 	w.Init()
 	w.Register("reset", 1,
 		func() int64 { return 10 },
 		nil,
 		func(payload any) bool {
-			called = true
+			called.Store(true)
 			return true
 		},
 		func() bool { return true },
@@ -95,21 +96,21 @@ func TestWorkerPushFlushReset(t *testing.T) {
 	w.Reset("reset")
 	w.Push("reset", "payload")
 	time.Sleep(15 * time.Millisecond)
-	if !called {
+	if !called.Load() {
 		t.Error("Expected function to be called after reset and push")
 	}
 	stopWorker(w, "reset", 30)
 }
 
 func TestWorkerPauseResumeReload(t *testing.T) {
-	called := false
+	var called atomic.Bool
 	w := &worker{}
 	w.Init()
 	w.Register("reload", 1,
 		func() int64 { return 10 },
 		nil,
 		func(payload any) bool {
-			called = true
+			called.Store(true)
 			return true
 		},
 		func() bool { return true },
@@ -118,14 +119,14 @@ func TestWorkerPauseResumeReload(t *testing.T) {
 	w.Resume()
 	w.Push("reload", "payload")
 	time.Sleep(15 * time.Millisecond)
-	if !called {
+	if !called.Load() {
 		t.Error("Expected function to be called after resume")
 	}
-	called = false
+	called.Store(false)
 	w.Reload()
 	w.Push("reload", "payload")
 	time.Sleep(15 * time.Millisecond)
-	if !called {
+	if !called.Load() {
 		t.Error("Expected function to be called after reload")
 	}
 	stopWorker(w, "reload", 50)

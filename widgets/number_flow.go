@@ -32,7 +32,7 @@ type NumbersFlow struct {
 	duration  time.Duration
 	paused    bool
 	animating bool
-	destroyed bool
+	destroyed atomic.Bool
 	runID     atomic.Uint64
 }
 
@@ -57,7 +57,7 @@ func (nf *NumbersFlow) wrapUI(val string) string {
 }
 
 func (nf *NumbersFlow) renderFullTextUI(full string, resize bool) {
-	if nf.target == nil || nf.destroyed {
+	if nf.target == nil || nf.destroyed.Load() {
 		return
 	}
 	nf.target.SetText(full)
@@ -68,11 +68,11 @@ func (nf *NumbersFlow) renderFullTextUI(full string, resize bool) {
 
 func (nf *NumbersFlow) SetPaused(paused bool) {
 	nf.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed {
+		if nf.destroyed.Load() {
 			return
 		}
 		nf.paused = paused
@@ -82,11 +82,11 @@ func (nf *NumbersFlow) SetPaused(paused bool) {
 }
 
 func (nf *NumbersFlow) SetDuration(d time.Duration) {
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if !nf.destroyed {
+		if !nf.destroyed.Load() {
 			nf.duration = d
 		}
 	})
@@ -94,11 +94,11 @@ func (nf *NumbersFlow) SetDuration(d time.Duration) {
 
 func (nf *NumbersFlow) SetPrefixSuffix(prefix, suffix string) {
 	id := nf.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed || nf.runID.Load() != id {
+		if nf.destroyed.Load() || nf.runID.Load() != id {
 			return
 		}
 		nf.prefix, nf.suffix = prefix, suffix
@@ -110,11 +110,11 @@ func (nf *NumbersFlow) SetPrefixSuffix(prefix, suffix string) {
 }
 
 func (nf *NumbersFlow) SetTextSize(size float32) {
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.target != nil && !nf.destroyed {
+		if nf.target != nil && !nf.destroyed.Load() {
 			nf.target.SetTextSize(size)
 			nf.Resize(nf.target.MinSize())
 		}
@@ -122,22 +122,22 @@ func (nf *NumbersFlow) SetTextSize(size float32) {
 }
 
 func (nf *NumbersFlow) SetColor(col color.Color) {
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.target != nil && !nf.destroyed {
+		if nf.target != nil && !nf.destroyed.Load() {
 			nf.target.SetColor(col)
 		}
 	})
 }
 
 func (nf *NumbersFlow) SetAlpha(a uint8) {
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.target != nil && !nf.destroyed {
+		if nf.target != nil && !nf.destroyed.Load() {
 			nf.target.SetAlpha(a)
 		}
 	})
@@ -163,11 +163,11 @@ func (nf *NumbersFlow) Visible() bool {
 
 func (nf *NumbersFlow) SetText(val string) {
 	id := nf.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed || nf.runID.Load() != id {
+		if nf.destroyed.Load() || nf.runID.Load() != id {
 			return
 		}
 		nf.animating = false
@@ -178,11 +178,11 @@ func (nf *NumbersFlow) SetText(val string) {
 
 func (nf *NumbersFlow) SetValue(next string) {
 	id := nf.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed || nf.target == nil || nf.runID.Load() != id || nf.current == next {
+		if nf.destroyed.Load() || nf.target == nil || nf.runID.Load() != id || nf.current == next {
 			return
 		}
 
@@ -191,7 +191,7 @@ func (nf *NumbersFlow) SetValue(next string) {
 		nf.current = next
 		fullNext := nf.wrapUI(next)
 
-		if wasAnimating || next == "" || begin == "" || !nf.BaseWidget.Visible() || nf.paused || JC.IsShuttingDown() {
+		if wasAnimating || next == "" || begin == "" || !nf.BaseWidget.Visible() || nf.paused {
 			nf.animating = false
 			nf.renderFullTextUI(fullNext, true)
 			return
@@ -220,13 +220,13 @@ func (nf *NumbersFlow) SetValue(next string) {
 			last := fullBegin
 
 			for range ticker.C {
-				if JC.IsShuttingDown() || nf.runID.Load() != id {
+				if nf.destroyed.Load() || nf.runID.Load() != id {
 					return
 				}
 
 				if time.Since(start) >= dur {
 					fyne.Do(func() {
-						if !JC.IsShuttingDown() && !nf.destroyed && nf.runID.Load() == id {
+						if !nf.destroyed.Load() && nf.runID.Load() == id {
 							nf.animating = false
 							nf.renderFullTextUI(fullNext, true)
 						}
@@ -238,7 +238,7 @@ func (nf *NumbersFlow) SetValue(next string) {
 				if step := plan.step(easeInOutCubic(rawT)); step != last {
 					last = step
 					fyne.Do(func() {
-						if !JC.IsShuttingDown() && !nf.destroyed && !nf.paused && nf.animating && nf.runID.Load() == id {
+						if !nf.destroyed.Load() && !nf.paused && nf.animating && nf.runID.Load() == id {
 							nf.renderFullTextUI(step, false)
 						}
 					})
@@ -250,11 +250,11 @@ func (nf *NumbersFlow) SetValue(next string) {
 
 func (nf *NumbersFlow) Hide() {
 	id := nf.runID.Add(1)
-	if JC.IsShuttingDown() {
+	if nf.destroyed.Load() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed || nf.runID.Load() != id {
+		if nf.destroyed.Load() || nf.runID.Load() != id {
 			return
 		}
 		nf.animating = false
@@ -264,6 +264,9 @@ func (nf *NumbersFlow) Hide() {
 }
 
 func (nf *NumbersFlow) Destroy() {
+	if !nf.destroyed.CompareAndSwap(false, true) {
+		return
+	}
 	nf.runID.Add(1)
 	JC.UseAnimations().Unregister(nf)
 
@@ -271,10 +274,6 @@ func (nf *NumbersFlow) Destroy() {
 		return
 	}
 	fyne.Do(func() {
-		if nf.destroyed {
-			return
-		}
-		nf.destroyed = true
 		nf.animating = false
 		nf.target = nil
 	})
