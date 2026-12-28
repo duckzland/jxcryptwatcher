@@ -155,10 +155,7 @@ func TestHardcoreAnimationSoakAndChurn(t *testing.T) {
 
 	endGoroutines := runtime.NumGoroutine()
 	steadyDeltaKB := (int64(afterRound2.HeapAlloc) - int64(afterRound1.HeapAlloc)) / 1024
-	t.Logf("Goroutines: base=%d end=%d | Round1=%dKB Round2=%dKB (steadyDelta=%+dKB)",
-		baseGoroutines, endGoroutines,
-		afterRound1.HeapAlloc/1024, afterRound2.HeapAlloc/1024, steadyDeltaKB,
-	)
+	t.Logf("Goroutines: base=%d end=%d | Round1=%dKB Round2=%dKB (steadyDelta=%+dKB)", baseGoroutines, endGoroutines, afterRound1.HeapAlloc/1024, afterRound2.HeapAlloc/1024, steadyDeltaKB)
 
 	if endGoroutines > baseGoroutines+2 {
 		t.Fatalf("GOROUTINE LEAK: base=%d, end=%d", baseGoroutines, endGoroutines)
