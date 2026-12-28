@@ -28,46 +28,82 @@ uniform float u_nextG;
 uniform float u_nextB;
 uniform float u_nextA;
 
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+const float MIN_COLS = 4.0;
+const float MAX_COLS = 18.0;
+const float GLOW = 0.85;
+const vec4 CELL_COLOR = vec4(1.0, 0.95, 0.7, 1.0);
+
+float hash21(vec2 p) {
+    p = mod(p, 64.0);
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
 void main() {
+    vec2 panelSize = max(bounds.zw - bounds.xy, vec2(1.0));
     vec2 localPx = vec2(gl_FragCoord.x, frame.y - gl_FragCoord.y) - bounds.xy;
-    vec2 halfSize = bounds.zw * 0.5;
-    float dist = length(max(abs(localPx - halfSize) - halfSize + u_radius, 0.0)) - u_radius;
+
+    float autoScale = max(u_scale, 1.0);
+    float radiusPx = u_radius;
+
+    vec2 halfSize = panelSize * 0.5;
+    float dist = length(max(abs(localPx - halfSize) - halfSize + radiusPx, 0.0)) - radiusPx;
     float mask = 1.0 - smoothstep(-1.0, 1.0, dist);
     if (mask <= 0.0) discard;
 
     vec4 prevColor = vec4(u_prevR, u_prevG, u_prevB, u_prevA);
     vec4 nextColor = vec4(u_nextR, u_nextG, u_nextB, u_nextA);
 
-    if (u_progress >= 1.0) {
+    if (u_progress >= 1.0 || panelSize.x <= 1.0 || panelSize.y <= 1.0) {
         gl_FragColor = vec4(nextColor.rgb, nextColor.a * mask);
         return;
     }
 
-    vec2 cell = floor(localPx / (22.0 * max(u_scale, 1.0)));
-    float r1 = hash12(cell);
-    float r2 = hash12(cell + vec2(17.0, 31.0));
+    vec2 uv = clamp(localPx / panelSize, 0.0, 1.0);
+    float progress = u_progress;
 
-    float startTime = r1 * 0.65;
-    float tileT = clamp((u_progress - startTime) / (1.0 - startTime), 0.0, 1.0);
-    float inv = 1.0 - tileT;
-    float eased = 1.0 - inv * inv * inv;
-    float variation = (r2 * 2.0 - 1.0) * 0.72 * eased * (1.0 - eased);
-    float mixT = clamp(eased + variation, 0.0, 1.0);
+    float cols = clamp(floor(panelSize.x / (24.0 * autoScale) + 0.5), MIN_COLS, MAX_COLS);
+    float cellSize = panelSize.x / cols;
+    float rows = max(floor(panelSize.y / cellSize + 0.5), 2.0);
 
-    vec4 col = mix(prevColor, nextColor, mixT);
+    vec2 cellSizePx = panelSize / vec2(cols, rows);
+    vec2 cell = vec2(
+        min(floor(uv.x * cols), cols - 1.0),
+        min(floor(uv.y * rows), rows - 1.0)
+    );
+    vec2 f = fract(uv * vec2(cols, rows));
+
+    // Bounded, trig-free hash spread evenly across [0.05, 0.85]
+    float born = 0.05 + hash21(cell + vec2(7.0, 13.0)) * 0.80;
+    float flashDur = 0.10;
+
+    float live = step(born, progress) * (1.0 - step(born + flashDur, progress));
+    float env = smoothstep(0.0, 0.04, progress) * (1.0 - smoothstep(0.94, 1.0, progress));
+
+    vec4 col = born <= progress ? nextColor : prevColor;
+
+    float age = clamp((progress - born) / 0.25, 0.0, 1.0);
+    col.rgb *= 1.0 + 0.35 * (1.0 - age) * step(born, progress) * env;
+
+    float borderPx = max(min(cellSizePx.x, cellSizePx.y) * 0.04, 1.0);
+    vec2 e = min(f, 1.0 - f) * cellSizePx;
+    float edge = clamp(borderPx - min(e.x, e.y), 0.0, 1.0);
+    col.rgb *= 1.0 - 0.25 * env * edge;
+
+    vec2 inner = abs(f - 0.5) * cellSizePx;
+    float minSide = min(cellSizePx.x, cellSizePx.y);
+    float sq = clamp(0.5 * minSide * 0.86 - max(inner.x, inner.y), 0.0, 1.0);
+    col.rgb = mix(col.rgb, mix(CELL_COLOR.rgb, col.rgb * 1.8, 0.25), GLOW * live * sq * env);
+
     gl_FragColor = vec4(col.rgb, col.a * mask);
 }
 `
 
 var (
 	pixelatedFragDesktopBytes = []byte("#version 120\n" + pixelatedFragBody)
-	pixelatedFragGLESBytes    = []byte("#version 100\nprecision mediump float;\n" + pixelatedFragBody)
+	// pixelatedFragGLESBytes    = []byte("#version 100\nprecision mediump float;\n" + pixelatedFragBody)
+	pixelatedFragGLESBytes = []byte("#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" + pixelatedFragBody)
 
 	pixelShaderPool = sync.Pool{
 		New: func() any {
@@ -219,6 +255,10 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		u["u_nextB"] = nb
 		u["u_nextA"] = na
 		u["u_progress"] = 0.0
+		u["u_scale"] = scale
+		u["u_radius"] = b.radius * scale
+		u["u_width"] = b.rect.Size().Width * scale
+		u["u_height"] = b.rect.Size().Height * scale
 
 		b.shader = sh
 		b.animating = true
@@ -226,18 +266,24 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		b.BaseWidget.Refresh()
 
 		JC.UseAnimations().Enqueue(nil, func() {
-			ticker := time.NewTicker(40 * time.Millisecond)
+			ticker := time.NewTicker(16 * time.Millisecond)
 			defer ticker.Stop()
 
-			start := time.Now()
+			var start time.Time
+			started := false
 
 			for range ticker.C {
 				if JC.IsShuttingDown() || b.runID.Load() != id {
 					return
 				}
 
+				if !started {
+					start = time.Now()
+					started = true
+				}
+
 				t := float32(time.Since(start)) / float32(dur)
-				if t >= 0.95 {
+				if t >= 0.99 {
 					fyne.Do(func() {
 						if !JC.IsShuttingDown() && b.runID.Load() == id {
 							b.paintSolidUI(next)
@@ -252,9 +298,11 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 					}
 					b.shader.Uniforms["u_progress"] = t
 					b.shader.Refresh()
+					b.BaseWidget.Refresh()
 				})
 			}
 		})
+
 	})
 }
 
@@ -312,7 +360,10 @@ func (r *pixelatedBgRenderer) Layout(size fyne.Size) {
 		if r.bg.shader.Uniforms != nil {
 			r.bg.shader.Uniforms["u_scale"] = scale
 			r.bg.shader.Uniforms["u_radius"] = r.bg.radius * scale
+			r.bg.shader.Uniforms["u_width"] = size.Width * scale
+			r.bg.shader.Uniforms["u_height"] = size.Height * scale
 		}
+
 	}
 }
 
