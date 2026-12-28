@@ -1,61 +1,44 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"image/color"
 	"math/rand"
+	"os"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	JC "jxwatcher/core"
+	"jxwatcher/panels"
 	"jxwatcher/widgets"
 )
 
-// flowTextTarget implements widgets.FlowTarget using canvas.Text with Monospace enabled
-// so digits never jitter horizontally while rolling.
-type flowTextTarget struct {
-	widget.BaseWidget
-	text *canvas.Text
-}
-
-func newFlowTextTarget(initial string, size float32) *flowTextTarget {
-	t := canvas.NewText(initial, color.White)
-	t.TextSize = size
-	t.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
-
-	ft := &flowTextTarget{text: t}
-	ft.ExtendBaseWidget(ft)
-	return ft
-}
-
-func (f *flowTextTarget) SetText(s string) {
-	f.text.Text = s
-	f.text.Refresh()
-}
-
-func (f *flowTextTarget) GetText() string        { return f.text.Text }
-func (f *flowTextTarget) SetTextSize(s float32)  { f.text.TextSize = s; f.text.Refresh() }
-func (f *flowTextTarget) SetColor(c color.Color) { f.text.Color = c; f.text.Refresh() }
-func (f *flowTextTarget) SetAlpha(a uint8) {
-	r, g, b, _ := f.text.Color.RGBA()
-	f.text.Color = color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: a}
-	f.text.Refresh()
-}
-func (f *flowTextTarget) MinSize() fyne.Size { return f.text.MinSize() }
-func (f *flowTextTarget) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(f.text)
-}
-
 func main() {
-	a := app.New()
-	w := a.NewWindow("NumbersFlow Preview")
-	w.Resize(fyne.NewSize(380, 240))
+	JC.App = app.New()
+	JC.Window = JC.App.NewWindow("NumbersFlow + PanelText Preview")
+	JC.Window.Resize(fyne.NewSize(420, 260))
+
+	JC.RegisterThemeManager().Init()
+
+	JC.App.Settings().SetTheme(JC.UseTheme())
+
+	regularFont, err := os.ReadFile("fonts/Inter-Medium-Subset.ttf")
+	if err != nil {
+		panic(err)
+	}
+	boldFont, err := os.ReadFile("fonts/Inter-Bold-Subset.ttf")
+	if err != nil {
+		panic(err)
+	}
+	JC.UseTheme().SetFonts(fyne.TextStyle{Bold: false}, fyne.NewStaticResource("Inter-Medium-Subset.ttf", regularFont))
+	JC.UseTheme().SetFonts(fyne.TextStyle{Bold: true}, fyne.NewStaticResource("Inter-Bold-Subset.ttf", boldFont))
 
 	JC.RegisterWorkerManager().Init()
 	JC.RegisterAnimationManager().Init(4)
@@ -64,13 +47,22 @@ func main() {
 		JC.UseWorker().Destroy()
 	}()
 
-	target := newFlowTextTarget("98.50", 34)
+	memLabel := widget.NewLabel("Heap: -- MB | Sys: -- MB | Goroutines: --")
+
+	// Must match registered font style (Bold: true, Monospace: false)
+	target := panels.NewPanelText(
+		"98.50",
+		color.White,
+		34,
+		fyne.TextAlignCenter,
+		fyne.TextStyle{Bold: true},
+	)
+
 	flow := widgets.NewNumbersFlow(target)
 	flow.SetPrefixSuffix("$", " USD")
 	flow.SetDuration(600 * time.Millisecond)
 	flow.SetText("98.50")
 
-	// Sample prices including digit-count jumps (2 digits <-> 3 digits <-> 5 digits)
 	samples := []string{
 		"98.50",
 		"104.25",
@@ -91,22 +83,52 @@ func main() {
 		flow.SetValue(fmt.Sprintf("%.2f", val))
 	}
 
+	forceGC := func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}
+
 	controls := container.NewHBox(
 		widget.NewButton("Next Sample", nextSample),
 		widget.NewButton("Random Jump", randomTick),
+		widget.NewButton("Force GC", forceGC),
+	)
+
+	header := container.NewVBox(
+		widget.NewLabel("Live NumbersFlow + PanelText (600ms)"),
+		memLabel,
 	)
 
 	content := container.NewPadded(container.NewBorder(
-		widget.NewLabel("Live NumbersFlow Preview (600ms)"),
+		header,
 		controls,
 		nil,
 		nil,
 		container.NewCenter(flow),
 	))
 
-	w.SetContent(content)
+	JC.Window.SetContent(content)
 
-	// Auto-advance every 1.1s so you can watch transitions hands-free
+	// Update UX memory label every 1s
+	go func() {
+		var m runtime.MemStats
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			runtime.ReadMemStats(&m)
+			info := fmt.Sprintf("Heap: %.2f MB | Sys: %.2f MB | Goroutines: %d | GC: %d",
+				float64(m.HeapAlloc)/1024/1024,
+				float64(m.Sys)/1024/1024,
+				runtime.NumGoroutine(),
+				m.NumGC,
+			)
+			fyne.Do(func() {
+				memLabel.SetText(info)
+			})
+		}
+	}()
+
+	// Auto-advance every 1.1s
 	go func() {
 		ticker := time.NewTicker(1100 * time.Millisecond)
 		defer ticker.Stop()
@@ -115,6 +137,5 @@ func main() {
 		}
 	}()
 
-	_ = layout.NewSpacer()
-	w.ShowAndRun()
+	JC.Window.ShowAndRun()
 }

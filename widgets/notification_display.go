@@ -1,10 +1,9 @@
 package widgets
 
 import (
-	"context"
 	"image"
 	"image/color"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -17,9 +16,11 @@ import (
 
 var notificationContainer *notificationDisplay
 
+var fadeAlphas = [...]uint8{255, 160, 80, 0}
+
 type notificationDisplay struct {
 	widget.BaseWidget
-	mu        sync.Mutex
+
 	text      string
 	textSize  float32
 	padding   float32
@@ -28,7 +29,8 @@ type notificationDisplay struct {
 	pSize     fyne.Size
 	img       *canvas.Image
 	color     color.Color
-	cancel    context.CancelFunc
+
+	fadeID atomic.Uint64
 }
 
 func (w *notificationDisplay) CreateRenderer() fyne.WidgetRenderer {
@@ -40,14 +42,12 @@ func (w *notificationDisplay) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (w *notificationDisplay) MinSize() fyne.Size {
-	if w.cSize != fyne.NewSize(0, 0) {
+	if w.cSize != (fyne.Size{}) {
 		return w.cSize
 	}
 	width := JC.MeasureText(w.text, w.textSize, w.textStyle)
 	height := w.textSize * 1.35
-
 	w.cSize = fyne.NewSize(width, height)
-
 	return w.cSize
 }
 
@@ -56,26 +56,37 @@ func (w *notificationDisplay) Visible() bool {
 }
 
 func (w *notificationDisplay) SetText(msg string) {
-	w.stopFade()
+	id := w.fadeID.Add(1)
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if JC.IsShuttingDown() || w.fadeID.Load() != id {
+			return
+		}
+		w.setTextUI(msg)
+	})
+}
 
-	maxWidth := w.pSize.Width
-	txt := JC.TruncateText(msg, maxWidth, w.textSize, w.textStyle)
-
+func (w *notificationDisplay) setTextUI(msg string) {
+	txt := JC.TruncateText(msg, w.pSize.Width, w.textSize, w.textStyle)
 	if txt == w.text {
+		w.SetAlpha(255)
 		return
 	}
 
 	w.text = txt
-	w.cSize = fyne.NewSize(0, 0)
+	w.cSize = fyne.Size{}
 
 	if w.text == JC.STRING_EMPTY {
 		w.Hide()
-	} else {
-		w.Show()
+		return
 	}
 
+	w.Show()
 	w.MinSize()
 	w.rasterize()
+	w.SetAlpha(255)
 	w.Refresh()
 }
 
@@ -84,81 +95,63 @@ func (w *notificationDisplay) GetText() string {
 }
 
 func (w *notificationDisplay) ClearText() {
-	w.stopFade()
-
-	if !w.Visible() {
+	id := w.fadeID.Add(1)
+	if JC.IsShuttingDown() {
 		return
 	}
 
-	w.mu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
-	w.cancel = cancel
-	w.mu.Unlock()
-
-	go func() {
-		alphas := []uint8{255, 160, 80, 0}
+	JC.UseAnimations().Enqueue(nil, func() {
 		ticker := time.NewTicker(80 * time.Millisecond)
 		defer ticker.Stop()
 
-		for _, alpha := range alphas {
+		for _, alpha := range fadeAlphas {
 			select {
 			case <-JC.ShutdownCtx.Done():
 				return
-			case <-ctx.Done():
-				fyne.Do(func() {
-					w.SetAlpha(255)
-				})
-				return
 			case <-ticker.C:
-				if !w.Visible() {
+				if JC.IsShuttingDown() || w.fadeID.Load() != id {
 					return
 				}
 				a := alpha
 				fyne.Do(func() {
-					if ctx.Err() == nil {
+					if !JC.IsShuttingDown() && w.fadeID.Load() == id && w.Visible() {
 						w.SetAlpha(a)
 					}
 				})
 			}
 		}
 
-		if ctx.Err() == nil {
+		if !JC.IsShuttingDown() && w.fadeID.Load() == id {
 			fyne.Do(func() {
-				if ctx.Err() == nil {
-					w.SetText(JC.STRING_EMPTY)
+				if !JC.IsShuttingDown() && w.fadeID.Load() == id {
+					w.setTextUI(JC.STRING_EMPTY)
 				}
 			})
 		}
-	}()
-}
-
-func (w *notificationDisplay) stopFade() {
-	w.mu.Lock()
-	if w.cancel != nil {
-		w.cancel()
-		w.cancel = nil
-	}
-	w.mu.Unlock()
+	})
 }
 
 func (w *notificationDisplay) SetAlpha(a uint8) {
 	if w.img == nil {
 		return
 	}
-	JC.SetImageAlpha(w.img.Image.(*image.NRGBA), a)
-	w.img.Refresh()
+	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
+		JC.SetImageAlpha(nrgba, a)
+		w.img.Refresh()
+	}
 }
 
 func (w *notificationDisplay) SetColor(col color.Color) {
 	if w.img == nil {
 		return
 	}
-	JC.SetImageColor(w.img.Image.(*image.NRGBA), col)
-	w.img.Refresh()
+	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
+		JC.SetImageColor(nrgba, col)
+		w.img.Refresh()
+	}
 }
 
 func (w *notificationDisplay) rasterize() {
-
 	if w.img == nil {
 		return
 	}
@@ -170,14 +163,11 @@ func (w *notificationDisplay) rasterize() {
 	}
 
 	size := fyne.NewSize(float32(dst.Bounds().Dx()), float32(dst.Bounds().Dy()))
-
 	w.img.Image = dst
-
 	w.cSize = size
 	w.img.SetMinSize(size)
 	w.img.Resize(size)
 	w.img.Refresh()
-
 }
 
 func UseNotification() *notificationDisplay {

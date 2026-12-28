@@ -13,7 +13,6 @@ import (
 
 type panelText struct {
 	widget.BaseWidget
-	index     int
 	text      string
 	color     color.Color
 	textSize  float32

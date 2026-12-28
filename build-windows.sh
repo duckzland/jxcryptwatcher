@@ -117,8 +117,8 @@ fi
 # Change component GUIDs only when necessary: A new component GUID is required if the key path of 
 # the component changes (e.g., a file is renamed or moved to a different location) 
 # or if the component's content fundamentally changes such that it's no longer the same logical entity.
-component_guid=$(uuidgen)
-# component_guid="900c3a3d-77b4-468c-8a2d-8a6eb9dd838e"
+# component_guid=$(uuidgen)
+component_guid="900c3a3d-77b4-468c-8a2d-8a6eb9dd838e"
 if [[ -z "$component_guid" ]]; then
     echo_error "Command uuidgen not found, install with 'sudo apt install uuid-runtime'"
     exit 1
@@ -145,7 +145,6 @@ fi
 
 # Copy Windows resource file
 rsrc_file="static/windows/rsrc_windows_amd64.syso"
-
 # Update the syso file
 cd static/windows/
 
@@ -154,7 +153,7 @@ cat > winres.json <<EOF
   "RT_GROUP_ICON": {
     "APP": {
       "0000": [
-        "jxwatcher.ico"
+        "../256x256/jxwatcher.png"
       ]
     }
   },
@@ -176,13 +175,12 @@ cat > winres.json <<EOF
 }
 EOF
 
-output=$(go-winres simply --icon jxwatcher.ico --manifest gui --product-version "$version" --file-version "$version" --product-name "$app_name" 2>&1)
-
-if [ -n "$output" ]; then
+if ! output=$(go-winres make --in winres.json 2>&1); then
     echo_error "Windows assets creation failed: $output"
-    rm rsrc_windows*
+    rm -f rsrc_windows* winres.json
     exit 1
 fi
+rm -f winres.json
 
 # Copy to build folder
 cd ../../
@@ -208,6 +206,7 @@ echo_success "Successfully built Windows binary: ${build_dir}/${bin_name}"
 
 exe_size_kb=$(( $(stat -c%s "${build_dir}/${bin_name}") / 1024 ))
 
+# Create WXS (installer source) file
 # Create WXS (installer source) file
 cat > "$wxs_file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,7 +263,6 @@ cat > "$wxs_file" <<EOF
   </Product>
 </Wix>
 EOF
-
 
 
 # Build MSI

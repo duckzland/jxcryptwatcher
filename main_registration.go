@@ -905,7 +905,7 @@ func registerDispatcher() {
 
 	JC.RegisterDispatcher().Init()
 
-	JC.RegisterAnimationManager().Init(10)
+	JC.RegisterAnimationManager().Init(5)
 }
 
 func registerCache() {

@@ -1,11 +1,10 @@
 package widgets
 
 import (
-	"context"
 	"image/color"
 	"math"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -26,17 +25,15 @@ type FlowTarget interface {
 
 type NumbersFlow struct {
 	widget.BaseWidget
-	mu        sync.Mutex
 	target    FlowTarget
-	prev      string
 	current   string
-	displayed string
 	prefix    string
 	suffix    string
 	duration  time.Duration
 	paused    bool
+	animating bool
 	destroyed bool
-	cancel    context.CancelFunc
+	runID     atomic.Uint64
 }
 
 func NewNumbersFlow(target FlowTarget) *NumbersFlow {
@@ -49,263 +46,238 @@ func NewNumbersFlow(target FlowTarget) *NumbersFlow {
 	return nf
 }
 
-func (nf *NumbersFlow) renderUI(fn func(t FlowTarget)) {
+func (nf *NumbersFlow) wrapUI(val string) string {
+	if val == "" {
+		return ""
+	}
+	if nf.prefix == "" && nf.suffix == "" {
+		return val
+	}
+	return nf.prefix + val + nf.suffix
+}
+
+func (nf *NumbersFlow) renderFullTextUI(full string, resize bool) {
+	if nf.target == nil || nf.destroyed {
+		return
+	}
+	nf.target.SetText(full)
+	if resize {
+		nf.Resize(nf.target.MinSize())
+	}
+}
+
+func (nf *NumbersFlow) SetPaused(paused bool) {
+	nf.runID.Add(1)
 	if JC.IsShuttingDown() {
 		return
 	}
 	fyne.Do(func() {
-		if JC.IsShuttingDown() {
+		if nf.destroyed {
 			return
 		}
-		nf.mu.Lock()
-		t := nf.target
-		dead := nf.destroyed
-		nf.mu.Unlock()
-		if t != nil && !dead {
-			fn(t)
-		}
+		nf.paused = paused
+		nf.animating = false
+		nf.renderFullTextUI(nf.wrapUI(nf.current), true)
 	})
-}
-
-func (nf *NumbersFlow) applyText(val string, resize bool) {
-	nf.renderUI(func(t FlowTarget) {
-		nf.mu.Lock()
-		prefix, suffix := nf.prefix, nf.suffix
-		nf.displayed = val
-		nf.mu.Unlock()
-
-		if val == "" {
-			t.SetText("")
-		} else {
-			t.SetText(prefix + val + suffix)
-		}
-		if resize {
-			nf.Resize(t.MinSize())
-		}
-	})
-}
-
-func (nf *NumbersFlow) SetPaused(paused bool) {
-	nf.mu.Lock()
-	if nf.paused == paused || nf.destroyed || JC.IsShuttingDown() {
-		nf.mu.Unlock()
-		return
-	}
-	nf.paused = paused
-	if paused {
-		if nf.cancel != nil {
-			nf.cancel()
-			nf.cancel = nil
-		}
-		nf.mu.Unlock()
-		return
-	}
-
-	begin := nf.displayed
-	if begin == "" {
-		begin = nf.prev
-	}
-	end := nf.current
-	restart := nf.target != nil && begin != "" && begin != end && nf.BaseWidget.Visible()
-	nf.mu.Unlock()
-
-	if restart {
-		nf.startFlow(begin, end)
-	} else {
-		nf.applyText(end, true)
-		nf.Refresh()
-	}
 }
 
 func (nf *NumbersFlow) SetDuration(d time.Duration) {
-	nf.mu.Lock()
-	nf.duration = d
-	nf.mu.Unlock()
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if !nf.destroyed {
+			nf.duration = d
+		}
+	})
 }
 
 func (nf *NumbersFlow) SetPrefixSuffix(prefix, suffix string) {
-	nf.mu.Lock()
-	nf.prefix, nf.suffix = prefix, suffix
-	cur := nf.current
-	nf.mu.Unlock()
-	if cur != "" {
-		nf.SetText(cur)
+	id := nf.runID.Add(1)
+	if JC.IsShuttingDown() {
+		return
 	}
+	fyne.Do(func() {
+		if nf.destroyed || nf.runID.Load() != id {
+			return
+		}
+		nf.prefix, nf.suffix = prefix, suffix
+		nf.animating = false
+		if full := nf.wrapUI(nf.current); full != "" {
+			nf.renderFullTextUI(full, true)
+		}
+	})
 }
 
 func (nf *NumbersFlow) SetTextSize(size float32) {
-	nf.renderUI(func(t FlowTarget) {
-		t.SetTextSize(size)
-		nf.Resize(t.MinSize())
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if nf.target != nil && !nf.destroyed {
+			nf.target.SetTextSize(size)
+			nf.Resize(nf.target.MinSize())
+		}
 	})
 }
 
 func (nf *NumbersFlow) SetColor(col color.Color) {
-	nf.renderUI(func(t FlowTarget) { t.SetColor(col) })
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if nf.target != nil && !nf.destroyed {
+			nf.target.SetColor(col)
+		}
+	})
 }
 
 func (nf *NumbersFlow) SetAlpha(a uint8) {
-	nf.renderUI(func(t FlowTarget) { t.SetAlpha(a) })
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if nf.target != nil && !nf.destroyed {
+			nf.target.SetAlpha(a)
+		}
+	})
 }
 
 func (nf *NumbersFlow) GetText() string {
-	nf.mu.Lock()
-	t := nf.target
-	nf.mu.Unlock()
-	if t == nil {
+	if nf.target == nil {
 		return ""
 	}
-	return t.GetText()
+	return nf.target.GetText()
 }
 
 func (nf *NumbersFlow) MinSize() fyne.Size {
-	nf.mu.Lock()
-	t := nf.target
-	nf.mu.Unlock()
-	if t == nil {
+	if nf.target == nil {
 		return fyne.Size{}
 	}
-	return t.MinSize()
+	return nf.target.MinSize()
 }
 
 func (nf *NumbersFlow) Visible() bool {
-	nf.mu.Lock()
-	t := nf.target
-	nf.mu.Unlock()
-	return nf.BaseWidget.Visible() && t != nil && t.Visible()
+	return nf.BaseWidget.Visible() && nf.target != nil && nf.target.Visible()
 }
 
 func (nf *NumbersFlow) SetText(val string) {
-	nf.mu.Lock()
-	if nf.destroyed || JC.IsShuttingDown() {
-		nf.mu.Unlock()
+	id := nf.runID.Add(1)
+	if JC.IsShuttingDown() {
 		return
 	}
-	if nf.cancel != nil {
-		nf.cancel()
-		nf.cancel = nil
-	}
-	nf.prev, nf.current, nf.displayed = val, val, val
-	nf.mu.Unlock()
-
-	nf.applyText(val, true)
+	fyne.Do(func() {
+		if nf.destroyed || nf.runID.Load() != id {
+			return
+		}
+		nf.animating = false
+		nf.current = val
+		nf.renderFullTextUI(nf.wrapUI(val), true)
+	})
 }
 
 func (nf *NumbersFlow) SetValue(next string) {
-	nf.mu.Lock()
-	if nf.destroyed || nf.target == nil || nf.current == next || JC.IsShuttingDown() {
-		nf.mu.Unlock()
+	id := nf.runID.Add(1)
+	if JC.IsShuttingDown() {
 		return
 	}
-	if nf.cancel != nil {
-		nf.cancel()
-		nf.cancel = nil
-	}
-
-	begin := nf.displayed
-	if begin == "" {
-		begin = nf.current
-	}
-	nf.prev, nf.current = begin, next
-
-	if next == "" || begin == "" || !nf.BaseWidget.Visible() || nf.paused {
-		nf.mu.Unlock()
-		nf.SetText(next)
-		return
-	}
-	nf.mu.Unlock()
-
-	nf.startFlow(begin, next)
-}
-
-func (nf *NumbersFlow) startFlow(begin, end string) {
-	nf.mu.Lock()
-	if nf.cancel != nil {
-		nf.cancel()
-	}
-	if nf.destroyed || nf.target == nil || JC.IsShuttingDown() {
-		nf.mu.Unlock()
-		return
-	}
-	ctx, cancel := context.WithCancel(JC.ShutdownCtx)
-	nf.cancel = cancel
-	dur := nf.duration
-	nf.mu.Unlock()
-
-	nf.renderUI(func(t FlowTarget) {
-		nf.mu.Lock()
-		p, s := nf.prefix, nf.suffix
-		nf.mu.Unlock()
-		cur := t.GetText()
-		t.SetText(p + end + s)
-		nf.Resize(t.MinSize())
-		t.SetText(cur)
-	})
-
-	JC.UseAnimations().Enqueue(nil, func() {
-		if JC.IsShuttingDown() || ctx.Err() != nil {
+	fyne.Do(func() {
+		if nf.destroyed || nf.target == nil || nf.runID.Load() != id || nf.current == next {
 			return
 		}
 
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
+		begin := nf.current
+		wasAnimating := nf.animating
+		nf.current = next
+		fullNext := nf.wrapUI(next)
 
-		start := time.Now()
-		last := begin
+		if wasAnimating || next == "" || begin == "" || !nf.BaseWidget.Visible() || nf.paused || JC.IsShuttingDown() {
+			nf.animating = false
+			nf.renderFullTextUI(fullNext, true)
+			return
+		}
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if JC.IsShuttingDown() || ctx.Err() != nil {
+		plan := newFlowPlan(begin, next, nf.prefix, nf.suffix)
+		if !plan.valid {
+			nf.animating = false
+			nf.renderFullTextUI(fullNext, true)
+			return
+		}
+
+		nf.animating = true
+		dur := nf.duration
+		fullBegin := nf.wrapUI(begin)
+
+		nf.target.SetText(fullNext)
+		nf.Resize(nf.target.MinSize())
+		nf.target.SetText(fullBegin)
+
+		JC.UseAnimations().Enqueue(nil, func() {
+			ticker := time.NewTicker(50 * time.Millisecond)
+			defer ticker.Stop()
+
+			start := time.Now()
+			last := fullBegin
+
+			for range ticker.C {
+				if JC.IsShuttingDown() || nf.runID.Load() != id {
+					return
+				}
+
+				if time.Since(start) >= dur {
+					fyne.Do(func() {
+						if !JC.IsShuttingDown() && !nf.destroyed && nf.runID.Load() == id {
+							nf.animating = false
+							nf.renderFullTextUI(fullNext, true)
+						}
+					})
 					return
 				}
 
 				rawT := float64(time.Since(start)) / float64(dur)
-				if rawT >= 1.0 {
-					nf.mu.Lock()
-					nf.prev, nf.displayed = end, end
-					nf.mu.Unlock()
-					nf.applyText(end, true)
-					return
-				}
-
-				if step := lerpNumberFlow(begin, end, easeInOutCubic(rawT)); step != last && ctx.Err() == nil {
+				if step := plan.step(easeInOutCubic(rawT)); step != last {
 					last = step
-					nf.applyText(step, false)
+					fyne.Do(func() {
+						if !JC.IsShuttingDown() && !nf.destroyed && !nf.paused && nf.animating && nf.runID.Load() == id {
+							nf.renderFullTextUI(step, false)
+						}
+					})
 				}
 			}
-		}
+		})
 	})
 }
 
 func (nf *NumbersFlow) Hide() {
-	nf.mu.Lock()
-	if nf.cancel != nil {
-		nf.cancel()
-		nf.cancel = nil
+	id := nf.runID.Add(1)
+	if JC.IsShuttingDown() {
+		return
 	}
-	nf.mu.Unlock()
-
-	nf.renderUI(func(FlowTarget) { nf.BaseWidget.Hide() })
+	fyne.Do(func() {
+		if nf.destroyed || nf.runID.Load() != id {
+			return
+		}
+		nf.animating = false
+		nf.renderFullTextUI(nf.wrapUI(nf.current), true)
+		nf.BaseWidget.Hide()
+	})
 }
 
 func (nf *NumbersFlow) Destroy() {
-	nf.mu.Lock()
-	if nf.destroyed {
-		nf.mu.Unlock()
+	nf.runID.Add(1)
+	JC.UseAnimations().Unregister(nf)
+
+	if JC.IsShuttingDown() {
 		return
 	}
-	nf.destroyed = true
-	if nf.cancel != nil {
-		nf.cancel()
-		nf.cancel = nil
-	}
-	nf.target = nil
-	nf.mu.Unlock()
-
-	JC.UseAnimations().Unregister(nf)
+	fyne.Do(func() {
+		if nf.destroyed {
+			return
+		}
+		nf.destroyed = true
+		nf.animating = false
+		nf.target = nil
+	})
 }
 
 func (nf *NumbersFlow) CreateRenderer() fyne.WidgetRenderer {
@@ -315,42 +287,29 @@ func (nf *NumbersFlow) CreateRenderer() fyne.WidgetRenderer {
 type numbersFlowRenderer struct{ nf *NumbersFlow }
 
 func (r *numbersFlowRenderer) Layout(size fyne.Size) {
-	r.nf.mu.Lock()
-	t := r.nf.target
-	r.nf.mu.Unlock()
-	if t != nil {
-		t.Resize(size)
+	if r.nf.target != nil {
+		r.nf.target.Resize(size)
 	}
 }
 
 func (r *numbersFlowRenderer) MinSize() fyne.Size { return r.nf.MinSize() }
 
 func (r *numbersFlowRenderer) Refresh() {
-	r.nf.mu.Lock()
-	t := r.nf.target
-	r.nf.mu.Unlock()
-	if t != nil {
-		t.Refresh()
+	if r.nf.target != nil {
+		r.nf.target.Refresh()
 	}
 }
 
 func (r *numbersFlowRenderer) Objects() []fyne.CanvasObject {
-	r.nf.mu.Lock()
-	t := r.nf.target
-	r.nf.mu.Unlock()
-	if t == nil {
+	if r.nf.target == nil {
 		return nil
 	}
-	return []fyne.CanvasObject{t}
+	return []fyne.CanvasObject{r.nf.target}
 }
 
 func (r *numbersFlowRenderer) Destroy() {
-	r.nf.mu.Lock()
-	if r.nf.cancel != nil {
-		r.nf.cancel()
-		r.nf.cancel = nil
-	}
-	r.nf.mu.Unlock()
+	r.nf.runID.Add(1)
+	r.nf.animating = false
 }
 
 func easeInOutCubic(t float64) float64 {
@@ -360,157 +319,267 @@ func easeInOutCubic(t float64) float64 {
 	return 1 - math.Pow(-2*t+2, 3)/2
 }
 
-func alignNumberStrings(a, b string) ([]rune, []rune, bool) {
-	commas := strings.ContainsRune(a, ',') || strings.ContainsRune(b, ',')
-	ra := []rune(strings.ReplaceAll(a, ",", ""))
-	rb := []rune(strings.ReplaceAll(b, ",", ""))
-
-	da, db := strings.IndexRune(string(ra), '.'), strings.IndexRune(string(rb), '.')
-	if da == -1 && db == -1 {
-		n := max(len(ra), len(rb))
-		oa, ob := make([]rune, n), make([]rune, n)
-		for i := range n {
-			oa[i] = runeAtOr(ra, i-(n-len(ra)), '0')
-			ob[i] = runeAtOr(rb, i-(n-len(rb)), '0')
-		}
-		return oa, ob, commas
-	}
-
-	if da == -1 {
-		da = len(ra)
-	}
-	if db == -1 {
-		db = len(rb)
-	}
-	maxInt := max(da, db)
-	total := maxInt + max(len(ra)-da, len(rb)-db)
-	oa, ob := make([]rune, total), make([]rune, total)
-	for i := range total {
-		off := i - maxInt
-		pad := ' '
-		if off < 0 {
-			pad = '0'
-		}
-		oa[i] = runeAtOr(ra, da+off, pad)
-		ob[i] = runeAtOr(rb, db+off, pad)
-	}
-	return oa, ob, commas
-}
-
-func runeAtOr(r []rune, idx int, fallback rune) rune {
+func fixedRuneAt(r []rune, idx int, fallback rune) rune {
 	if idx >= 0 && idx < len(r) {
 		return r[idx]
 	}
 	return fallback
 }
 
-func formatRolledNumber(s string, commas bool) string {
-	s = strings.TrimRight(s, " ")
-	runes := []rune(s)
+type flowPlan struct {
+	valid       bool
+	fullStart   string
+	fullEnd     string
+	outerPrefix string
+	outerSuffix string
+	commas      bool
+	length      int
+	first       int
+	numDigits   int
+	ra          [32]rune
+	rb          [32]rune
+	digits      [32]int
+	weights     [32]float64
+	acc         [32]float64
+	total       float64
+}
+
+func newFlowPlan(startVal, endVal, outerPrefix, outerSuffix string) flowPlan {
+	p := flowPlan{
+		fullStart:   outerPrefix + startVal + outerSuffix,
+		fullEnd:     outerPrefix + endVal + outerSuffix,
+		outerPrefix: outerPrefix,
+		outerSuffix: outerSuffix,
+		first:       -1,
+	}
+
+	p.commas = strings.ContainsRune(startVal, ',') || strings.ContainsRune(endVal, ',')
+
+	var raBuf, rbBuf [32]rune
+	lenA, lenB := 0, 0
+	for _, r := range startVal {
+		if r != ',' && lenA < 32 {
+			raBuf[lenA] = r
+			lenA++
+		}
+	}
+	for _, r := range endVal {
+		if r != ',' && lenB < 32 {
+			rbBuf[lenB] = r
+			lenB++
+		}
+	}
+
+	da, db := -1, -1
+	for i := 0; i < lenA; i++ {
+		if raBuf[i] == '.' {
+			da = i
+			break
+		}
+	}
+	for i := 0; i < lenB; i++ {
+		if rbBuf[i] == '.' {
+			db = i
+			break
+		}
+	}
+
+	if da == -1 && db == -1 {
+		n := max(lenA, lenB)
+		if n > 32 {
+			return p
+		}
+		p.length = n
+		for i := 0; i < n; i++ {
+			p.ra[i] = fixedRuneAt(raBuf[:lenA], i-(n-lenA), '0')
+			p.rb[i] = fixedRuneAt(rbBuf[:lenB], i-(n-lenB), '0')
+		}
+	} else {
+		if da == -1 {
+			da = lenA
+		}
+		if db == -1 {
+			db = lenB
+		}
+		maxInt := max(da, db)
+		total := maxInt + max(lenA-da, lenB-db)
+		if total > 32 {
+			return p
+		}
+		p.length = total
+		for i := 0; i < total; i++ {
+			off := i - maxInt
+			pad := ' '
+			if off < 0 {
+				pad = '0'
+			}
+			p.ra[i] = fixedRuneAt(raBuf[:lenA], da+off, pad)
+			p.rb[i] = fixedRuneAt(rbBuf[:lenB], db+off, pad)
+		}
+	}
+
+	for i := 0; i < p.length; i++ {
+		if unicode.IsDigit(p.rb[i]) {
+			p.digits[p.numDigits] = i
+			p.numDigits++
+		}
+	}
+	if p.numDigits == 0 {
+		return p
+	}
+
+	for ord := 0; ord < p.numDigits; ord++ {
+		pos := p.digits[ord]
+		if p.ra[pos] != p.rb[pos] && unicode.IsDigit(p.ra[pos]) && unicode.IsDigit(p.rb[pos]) {
+			p.first = ord
+			break
+		}
+	}
+	if p.first == -1 {
+		return p
+	}
+
+	for ord := p.first; ord < p.numDigits; ord++ {
+		pos := p.digits[ord]
+		sd, td := int(p.ra[pos]-'0'), int(p.rb[pos]-'0')
+		if p.ra[pos] == p.rb[pos] {
+			sd = 0
+		}
+		p.weights[ord] = math.Max(2.0, math.Abs(float64(td-sd)))
+		p.total += p.weights[ord]
+	}
+
+	running := 0.0
+	for ord := p.numDigits - 1; ord >= p.first; ord-- {
+		p.acc[ord] = running
+		running += p.weights[ord]
+	}
+
+	p.valid = true
+	return p
+}
+
+func (p *flowPlan) step(t float64) string {
+	if !p.valid || t >= 1 {
+		return p.fullEnd
+	}
+	if t <= 0 {
+		return p.fullStart
+	}
+
+	var out [32]rune
+	copy(out[:p.length], p.rb[:p.length])
+
+	for ord := p.first; ord < p.numDigits; ord++ {
+		pos := p.digits[ord]
+		if !unicode.IsDigit(p.ra[pos]) || !unicode.IsDigit(p.rb[pos]) {
+			continue
+		}
+		slotStart := p.acc[ord] / p.total
+		slotEnd := min(1.0, slotStart+p.weights[ord]/p.total)
+		pVal := 0.0
+		if t > slotStart && slotEnd > slotStart {
+			pVal = max(0.0, min(1.0, (t-slotStart)/(slotEnd-slotStart)))
+		}
+		sd, td := int(p.ra[pos]-'0'), int(p.rb[pos]-'0')
+		if p.ra[pos] == p.rb[pos] {
+			sd = 0
+		}
+		stepped := int(math.Round(float64(sd) + float64(td-sd)*pVal))
+		out[pos] = rune('0' + max(0, min(9, stepped)))
+	}
+
+	return formatRolledNumber(out[:p.length], p.commas, p.outerPrefix, p.outerSuffix)
+}
+
+func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix string) string {
+	end := len(runes)
+	for end > 0 && runes[end-1] == ' ' {
+		end--
+	}
+	runes = runes[:end]
+
 	i := 0
 	for i < len(runes) && !unicode.IsDigit(runes[i]) && runes[i] != '.' {
 		i++
 	}
-	prefix, rest := string(runes[:i]), runes[i:]
+	innerPrefix := runes[:i]
+	rest := runes[i:]
 
 	j := 0
 	for j < len(rest)-1 && rest[j] == '0' && unicode.IsDigit(rest[j+1]) {
 		j++
 	}
-	num := string(rest[j:])
-	if !commas {
-		return prefix + num
-	}
+	num := rest[j:]
 
-	intPart, fracPart, hasDot := strings.Cut(num, ".")
-	if len(intPart) > 3 {
-		var b strings.Builder
-		rem := len(intPart) % 3
-		if rem > 0 {
-			b.WriteString(intPart[:rem])
-		}
-		for k := rem; k < len(intPart); k += 3 {
-			if b.Len() > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(intPart[k : k+3])
-		}
-		intPart = b.String()
-	}
-	if hasDot {
-		return prefix + intPart + "." + fracPart
-	}
-	return prefix + intPart
-}
-
-func lerpNumberFlow(startVal, endVal string, t float64) string {
-	if t <= 0 {
-		return startVal
-	}
-	if t >= 1 {
-		return endVal
-	}
-
-	ra, rb, commas := alignNumberStrings(startVal, endVal)
-	var digits []int
-	for i, r := range rb {
-		if unicode.IsDigit(r) {
-			digits = append(digits, i)
-		}
-	}
-	if len(digits) == 0 {
-		return endVal
-	}
-
-	first := -1
-	for ord, pos := range digits {
-		if ra[pos] != rb[pos] && unicode.IsDigit(ra[pos]) && unicode.IsDigit(rb[pos]) {
-			first = ord
+	dotIdx := -1
+	for k, r := range num {
+		if r == '.' {
+			dotIdx = k
 			break
 		}
 	}
-	if first == -1 {
-		return endVal
+	intLen := len(num)
+	if dotIdx != -1 {
+		intLen = dotIdx
 	}
 
-	weights := make([]float64, len(digits))
-	total := 0.0
-	for ord := first; ord < len(digits); ord++ {
-		pos := digits[ord]
-		sd, td := int(ra[pos]-'0'), int(rb[pos]-'0')
-		if ra[pos] == rb[pos] {
-			sd = 0
+	var stackBuf [96]byte
+	n := 0
+	appendStr := func(s string) bool {
+		if n+len(s) > len(stackBuf) {
+			return false
 		}
-		weights[ord] = math.Max(2.0, math.Abs(float64(td-sd)))
-		total += weights[ord]
+		n += copy(stackBuf[n:], s)
+		return true
+	}
+	appendRunes := func(rs []rune) bool {
+		for _, r := range rs {
+			if r < 128 {
+				if n+1 > len(stackBuf) {
+					return false
+				}
+				stackBuf[n] = byte(r)
+				n++
+			} else {
+				if !appendStr(string(r)) {
+					return false
+				}
+			}
+		}
+		return true
 	}
 
-	acc := make([]float64, len(digits))
-	running := 0.0
-	for ord := len(digits) - 1; ord >= first; ord-- {
-		acc[ord] = running
-		running += weights[ord]
+	if appendStr(outerPrefix) && appendRunes(innerPrefix) {
+		if !commas || intLen <= 3 {
+			if appendRunes(num) && appendStr(outerSuffix) {
+				return string(stackBuf[:n])
+			}
+		} else {
+			rem := intLen % 3
+			ok := true
+			if rem > 0 {
+				ok = appendRunes(num[:rem])
+			}
+			for k := rem; ok && k < intLen; k += 3 {
+				if k > 0 {
+					if n+1 > len(stackBuf) {
+						ok = false
+						break
+					}
+					stackBuf[n] = ','
+					n++
+				}
+				ok = appendRunes(num[k : k+3])
+			}
+			if ok && dotIdx != -1 {
+				ok = appendRunes(num[dotIdx:])
+			}
+			if ok && appendStr(outerSuffix) {
+				return string(stackBuf[:n])
+			}
+		}
 	}
 
-	out := append([]rune(nil), rb...)
-	for ord := first; ord < len(digits); ord++ {
-		pos := digits[ord]
-		if !unicode.IsDigit(ra[pos]) || !unicode.IsDigit(rb[pos]) {
-			continue
-		}
-		slotStart := acc[ord] / total
-		slotEnd := min(1.0, slotStart+weights[ord]/total)
-		p := 0.0
-		if t > slotStart && slotEnd > slotStart {
-			p = max(0.0, min(1.0, (t-slotStart)/(slotEnd-slotStart)))
-		}
-		sd, td := int(ra[pos]-'0'), int(rb[pos]-'0')
-		if ra[pos] == rb[pos] {
-			sd = 0
-		}
-		stepped := int(math.Round(float64(sd) + float64(td-sd)*p))
-		out[pos] = rune('0' + max(0, min(9, stepped)))
-	}
-
-	return formatRolledNumber(string(out), commas)
+	return outerPrefix + string(innerPrefix) + string(num) + outerSuffix
 }

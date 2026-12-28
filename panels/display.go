@@ -158,7 +158,7 @@ func (h *panelDisplay) Hide() {
 		h.bottomText = nil
 	}
 	if h.background != nil {
-		h.background.Hide()
+		h.background.Destroy()
 		h.background = nil
 	}
 

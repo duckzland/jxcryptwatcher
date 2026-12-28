@@ -1,9 +1,9 @@
 package widgets
 
 import (
-	"context"
 	"image/color"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -29,15 +29,9 @@ uniform float u_nextB;
 uniform float u_nextA;
 
 float hash12(vec2 p) {
-    vec2 q = mod(p, 64.0) + vec2(13.0, 29.0);
-    return fract(sin(dot(q, vec2(12.9898, 78.233))) * 437.5453);
-}
-
-// Flutter Curves.fastEaseInToSlowEaseOut (snaps tiles crisply from prevColor to nextColor)
-float fastEase(float t) {
-    float x = clamp(t, 0.0, 1.0);
-    float inv = 1.0 - x;
-    return clamp(1.0 - (inv * inv * inv) * sqrt(inv) * (1.0 - 0.65 * x), 0.0, 1.0);
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 void main() {
@@ -55,14 +49,15 @@ void main() {
         return;
     }
 
-	vec2 cell = floor(localPx / (22.0 * max(u_scale, 1.0)));
+    vec2 cell = floor(localPx / (22.0 * max(u_scale, 1.0)));
     float r1 = hash12(cell);
     float r2 = hash12(cell + vec2(17.0, 31.0));
 
     float startTime = r1 * 0.65;
     float tileT = clamp((u_progress - startTime) / (1.0 - startTime), 0.0, 1.0);
-    float eased = fastEase(tileT);
-    float variation = (r2 * 2.0 - 1.0) * 0.18 * sin(3.14159265 * eased);
+    float inv = 1.0 - tileT;
+    float eased = 1.0 - inv * inv * inv;
+    float variation = (r2 * 2.0 - 1.0) * 0.72 * eased * (1.0 - eased);
     float mixT = clamp(eased + variation, 0.0, 1.0);
 
     vec4 col = mix(prevColor, nextColor, mixT);
@@ -70,26 +65,34 @@ void main() {
 }
 `
 
-const (
-	pixelatedFragDesktop = "#version 120\n" + pixelatedFragBody
-	pixelatedFragGLES    = "#version 100\nprecision mediump float;\n" + pixelatedFragBody
+var (
+	pixelatedFragDesktopBytes = []byte("#version 120\n" + pixelatedFragBody)
+	pixelatedFragGLESBytes    = []byte("#version 100\nprecision mediump float;\n" + pixelatedFragBody)
+
+	pixelShaderPool = sync.Pool{
+		New: func() any {
+			return newPixelShader()
+		},
+	}
 )
+
+func newPixelShader() *canvas.Shader {
+	sh := canvas.NewShader("pixelated-bg", pixelatedFragDesktopBytes, pixelatedFragGLESBytes)
+	sh.Uniforms = make(map[string]float32, 11)
+	return sh
+}
 
 type PixelatedBackground struct {
 	widget.BaseWidget
-
-	mu        sync.Mutex
-	prevColor color.Color
 	currColor color.Color
 	paused    bool
+	animating bool
 	destroyed bool
-	cancel    context.CancelFunc
-
 	rect      *canvas.Rectangle
 	shader    *canvas.Shader
 	radius    float32
 	duration  time.Duration
-	animating bool
+	runID     atomic.Uint64
 }
 
 func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackground {
@@ -98,222 +101,194 @@ func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackg
 
 	b := &PixelatedBackground{
 		rect:      rect,
-		prevColor: initial,
 		currColor: initial,
 		radius:    radius,
 		duration:  600 * time.Millisecond,
 	}
 	b.ExtendBaseWidget(b)
 	JC.UseAnimations().Register(b)
+
 	return b
 }
 
-func (b *PixelatedBackground) SetPaused(paused bool) {
-	b.mu.Lock()
-	if b.paused == paused || b.destroyed || JC.IsShuttingDown() {
-		b.mu.Unlock()
+func (b *PixelatedBackground) acquireShaderUI() *canvas.Shader {
+	if b.shader != nil {
+		return b.shader
+	}
+	if JC.IsMobile {
+		return newPixelShader()
+	}
+	return pixelShaderPool.Get().(*canvas.Shader)
+}
+
+func (b *PixelatedBackground) detachShaderUI() {
+	if b.shader == nil {
 		return
 	}
-	b.paused = paused
-	if b.cancel != nil {
-		b.cancel()
-		b.cancel = nil
+	sh := b.shader
+	b.shader = nil
+	if !JC.IsMobile && !b.destroyed && !b.paused {
+		pixelShaderPool.Put(sh)
 	}
-	cur := b.currColor
-	b.mu.Unlock()
+}
 
-	if paused {
-		b.finishOnUI(cur)
+func (b *PixelatedBackground) paintSolidUI(col color.Color) {
+	b.animating = false
+	b.detachShaderUI()
+	if b.destroyed || b.rect == nil {
+		return
 	}
+	b.rect.FillColor = col
+	b.rect.CornerRadius = b.radius
+	b.rect.Show()
+	b.rect.Refresh()
+	b.BaseWidget.Refresh()
+}
+
+func (b *PixelatedBackground) SetPaused(paused bool) {
+	b.runID.Add(1)
+	if JC.IsShuttingDown() {
+		return
+	}
+	fyne.Do(func() {
+		if b.destroyed {
+			return
+		}
+
+		b.paused = paused
+		b.paintSolidUI(b.currColor)
+	})
 }
 
 func (b *PixelatedBackground) SnapColor(next color.Color) {
-	b.mu.Lock()
-	if b.destroyed || JC.IsShuttingDown() {
-		b.mu.Unlock()
+	id := b.runID.Add(1)
+	if JC.IsShuttingDown() {
 		return
 	}
-	if b.cancel != nil {
-		b.cancel()
-		b.cancel = nil
-	}
-	b.prevColor = next
-	b.currColor = next
-	b.mu.Unlock()
-
-	b.finishOnUI(next)
+	fyne.Do(func() {
+		if b.destroyed || b.runID.Load() != id {
+			return
+		}
+		b.currColor = next
+		b.paintSolidUI(next)
+	})
 }
 
 func (b *PixelatedBackground) SetColor(next color.Color) {
-	b.mu.Lock()
-	if b.destroyed || JC.IsShuttingDown() || colorsEqual(b.currColor, next) {
-		b.mu.Unlock()
+	id := b.runID.Add(1)
+	if JC.IsShuttingDown() {
 		return
 	}
-	if b.cancel != nil {
-		b.cancel()
-		b.cancel = nil
-	}
-	prev := b.currColor
-	b.prevColor = prev
-	b.currColor = next
-
-	if b.paused {
-		b.mu.Unlock()
-		b.finishOnUI(next)
-		return
-	}
-
-	ctx, cancel := context.WithCancel(JC.ShutdownCtx)
-	b.cancel = cancel
-	dur := b.duration
-	b.mu.Unlock()
-
-	JC.UseAnimations().Enqueue(nil, func() {
-		if JC.IsShuttingDown() || ctx.Err() != nil {
+	fyne.Do(func() {
+		if b.destroyed || b.runID.Load() != id || colorsEqual(b.currColor, next) {
 			return
 		}
 
-		started := false
-		fyne.DoAndWait(func() {
-			b.mu.Lock()
-			dead := b.destroyed || b.paused || ctx.Err() != nil || JC.IsShuttingDown()
-			b.mu.Unlock()
-			if dead || b.rect == nil || !b.BaseWidget.Visible() {
-				return
-			}
+		prev := b.currColor
+		wasAnimating := b.animating
+		b.currColor = next
 
-			if b.shader == nil {
-				b.shader = canvas.NewShader("pixelated-bg", []byte(pixelatedFragDesktop), []byte(pixelatedFragGLES))
-				b.shader.Uniforms = make(map[string]float32, 11)
-			}
-
-			scale := float32(1.0)
-			if app := fyne.CurrentApp(); app != nil {
-				if s := app.Settings().Scale(); s > 0 {
-					scale = s
-				}
-			}
-
-			pr, pg, pb, pa := colorToFloats(prev)
-			nr, ng, nb, na := colorToFloats(next)
-
-			b.shader.Resize(b.rect.Size())
-			b.shader.Move(b.rect.Position())
-			b.shader.Uniforms["u_scale"] = scale
-			b.shader.Uniforms["u_radius"] = b.radius * scale
-			b.shader.Uniforms["u_prevR"] = pr
-			b.shader.Uniforms["u_prevG"] = pg
-			b.shader.Uniforms["u_prevB"] = pb
-			b.shader.Uniforms["u_prevA"] = pa
-			b.shader.Uniforms["u_nextR"] = nr
-			b.shader.Uniforms["u_nextG"] = ng
-			b.shader.Uniforms["u_nextB"] = nb
-			b.shader.Uniforms["u_nextA"] = na
-			b.shader.Uniforms["u_progress"] = 0.0
-
-			b.animating = true
-			b.BaseWidget.Refresh()
-			started = true
-		})
-
-		if !started {
-			b.finishOnUI(next)
+		if wasAnimating || b.paused || !b.BaseWidget.Visible() || b.rect == nil || JC.IsShuttingDown() {
+			b.paintSolidUI(next)
 			return
 		}
 
-		ticker := time.NewTicker(16 * time.Millisecond)
-		defer ticker.Stop()
-		start := time.Now()
+		sh := b.acquireShaderUI()
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if JC.IsShuttingDown() || ctx.Err() != nil {
+		scale := float32(1.0)
+		if app := fyne.CurrentApp(); app != nil {
+			if s := app.Settings().Scale(); s > 0 {
+				scale = s
+			}
+		}
+
+		pr, pg, pb, pa := colorToFloats(prev)
+		nr, ng, nb, na := colorToFloats(next)
+
+		sh.Resize(b.rect.Size())
+		sh.Move(b.rect.Position())
+		u := sh.Uniforms
+		u["u_scale"] = scale
+		u["u_radius"] = b.radius * scale
+		u["u_prevR"] = pr
+		u["u_prevG"] = pg
+		u["u_prevB"] = pb
+		u["u_prevA"] = pa
+		u["u_nextR"] = nr
+		u["u_nextG"] = ng
+		u["u_nextB"] = nb
+		u["u_nextA"] = na
+		u["u_progress"] = 0.0
+
+		b.shader = sh
+		b.animating = true
+		dur := b.duration
+		b.BaseWidget.Refresh()
+
+		JC.UseAnimations().Enqueue(nil, func() {
+			ticker := time.NewTicker(40 * time.Millisecond)
+			defer ticker.Stop()
+
+			start := time.Now()
+
+			for range ticker.C {
+				if JC.IsShuttingDown() || b.runID.Load() != id {
 					return
 				}
 
 				t := float32(time.Since(start)) / float32(dur)
-				if t >= 1.0 {
-					b.finishOnUI(next)
+				if t >= 0.95 {
+					fyne.Do(func() {
+						if !JC.IsShuttingDown() && b.runID.Load() == id {
+							b.paintSolidUI(next)
+						}
+					})
 					return
 				}
 
-				fyne.DoAndWait(func() {
-					b.mu.Lock()
-					dead := b.destroyed || ctx.Err() != nil || JC.IsShuttingDown()
-					b.mu.Unlock()
-					if dead || b.shader == nil {
+				fyne.Do(func() {
+					if JC.IsShuttingDown() || b.destroyed || b.paused || !b.animating || b.runID.Load() != id || b.shader == nil {
 						return
 					}
 					b.shader.Uniforms["u_progress"] = t
 					b.shader.Refresh()
 				})
 			}
-		}
-	})
-}
-
-func (b *PixelatedBackground) finishOnUI(col color.Color) {
-	if JC.IsShuttingDown() {
-		return
-	}
-	fyne.Do(func() {
-		b.mu.Lock()
-		dead := b.destroyed || JC.IsShuttingDown()
-		b.mu.Unlock()
-		if dead || b.rect == nil {
-			return
-		}
-		b.animating = false
-		b.rect.FillColor = col
-		b.rect.Refresh()
-		b.BaseWidget.Refresh()
+		})
 	})
 }
 
 func (b *PixelatedBackground) Hide() {
-	b.mu.Lock()
-	if b.cancel != nil {
-		b.cancel()
-		b.cancel = nil
+	id := b.runID.Add(1)
+	if JC.IsShuttingDown() {
+		return
 	}
-	cur := b.currColor
-	b.mu.Unlock()
-
-	if !JC.IsShuttingDown() {
-		fyne.Do(func() {
-			b.mu.Lock()
-			dead := b.destroyed || JC.IsShuttingDown()
-			b.mu.Unlock()
-			if dead {
-				return
-			}
-			b.animating = false
-			if b.rect != nil {
-				b.rect.FillColor = cur
-			}
-			b.BaseWidget.Hide()
-		})
-	}
+	fyne.Do(func() {
+		if b.destroyed || b.runID.Load() != id {
+			return
+		}
+		b.paintSolidUI(b.currColor)
+		b.BaseWidget.Hide()
+	})
 }
 
 func (b *PixelatedBackground) Destroy() {
-	b.mu.Lock()
-	if b.destroyed {
-		b.mu.Unlock()
+	b.runID.Add(1)
+	JC.UseAnimations().Unregister(b)
+
+	if JC.IsShuttingDown() {
 		return
 	}
-	b.destroyed = true
-	if b.cancel != nil {
-		b.cancel()
-		b.cancel = nil
-	}
-	b.mu.Unlock()
+	fyne.Do(func() {
 
-	JC.UseAnimations().Unregister(b)
+		if b.destroyed {
+			return
+		}
+		b.destroyed = true
+		b.animating = false
+		b.detachShaderUI()
+		b.rect = nil
+	})
 }
 
 func (b *PixelatedBackground) CreateRenderer() fyne.WidgetRenderer {
@@ -367,7 +342,11 @@ func (r *pixelatedBgRenderer) Objects() []fyne.CanvasObject {
 	return nil
 }
 
-func (r *pixelatedBgRenderer) Destroy() {}
+func (r *pixelatedBgRenderer) Destroy() {
+	r.bg.runID.Add(1)
+	r.bg.animating = false
+	r.bg.detachShaderUI()
+}
 
 func colorToFloats(c color.Color) (float32, float32, float32, float32) {
 	if c == nil {

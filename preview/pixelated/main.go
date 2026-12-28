@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -17,7 +20,7 @@ import (
 func main() {
 	a := app.New()
 	w := a.NewWindow("Pixelated & NumbersFlow Preview")
-	w.Resize(fyne.NewSize(380, 260))
+	w.Resize(fyne.NewSize(420, 280))
 
 	JC.RegisterWorkerManager().Init()
 	JC.RegisterAnimationManager().Init(4)
@@ -25,6 +28,8 @@ func main() {
 		JC.UseAnimations().Destroy()
 		JC.UseWorker().Destroy()
 	}()
+
+	memLabel := widget.NewLabel("Heap: -- MB | Sys: -- MB | Goroutines: --")
 
 	green := color.RGBA{R: 15, G: 110, B: 68, A: 255}
 	red := color.RGBA{R: 145, G: 32, B: 32, A: 255}
@@ -46,8 +51,41 @@ func main() {
 		bg.SetColor(palette[idx])
 	}
 
-	btn := widget.NewButton("Trigger Flash Now", trigger)
-	w.SetContent(container.NewPadded(container.NewBorder(nil, btn, nil, nil, card)))
+	forceGC := func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}
+
+	controls := container.NewHBox(
+		widget.NewButton("Trigger Flash Now", trigger),
+		widget.NewButton("Force GC", forceGC),
+	)
+
+	header := container.NewVBox(
+		widget.NewLabel("Live PixelatedBackground Preview (600ms)"),
+		memLabel,
+	)
+
+	w.SetContent(container.NewPadded(container.NewBorder(header, controls, nil, nil, card)))
+
+	// Update UX memory label every 1s
+	go func() {
+		var m runtime.MemStats
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			runtime.ReadMemStats(&m)
+			info := fmt.Sprintf("Heap: %.2f MB | Sys: %.2f MB | Goroutines: %d | GC: %d",
+				float64(m.HeapAlloc)/1024/1024,
+				float64(m.Sys)/1024/1024,
+				runtime.NumGoroutine(),
+				m.NumGC,
+			)
+			fyne.Do(func() {
+				memLabel.SetText(info)
+			})
+		}
+	}()
 
 	// Auto-trigger every 1.2s so you can watch transitions hands-free
 	go func() {
