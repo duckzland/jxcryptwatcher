@@ -27,7 +27,6 @@ func TestDispatcherInit(t *testing.T) {
 		t.Error("Expected context and cancel registry to be initialized")
 	}
 
-	// cancellation propagation
 	done := make(chan struct{})
 
 	go func() {
@@ -40,7 +39,6 @@ func TestDispatcherInit(t *testing.T) {
 		}
 	}()
 
-	// registry now stores cancel funcs by key
 	d.cancel.Cancel("dispatcher")
 
 	select {
@@ -181,19 +179,16 @@ func TestDispatcherDestroy(t *testing.T) {
 		t.Error("Expected dispatcher state to be STATE_DESTROYED after destroy")
 	}
 
-	// Verify queue channel was closed (any buffered items drain and channel reports closed)
 	for range d.queue {
 	}
 	if _, ok := <-d.queue; ok {
 		t.Error("Expected queue channel to be closed after destroy")
 	}
 
-	// ctx should be nil after destroy
 	if ctxPtr, ok := d.ctx.Load().(*context.Context); ok && ctxPtr != nil {
 		t.Error("Expected ctx to be nil after destroy")
 	}
 
-	// cancel registry should still exist, but dispatcher key should be removed
 	if d.cancel != nil && d.cancel.Exists("dispatcher") {
 		t.Error("Expected dispatcher cancel entry to be removed after destroy")
 	}

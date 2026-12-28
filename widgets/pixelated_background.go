@@ -102,8 +102,7 @@ void main() {
 
 var (
 	pixelatedFragDesktopBytes = []byte("#version 120\n" + pixelatedFragBody)
-	// pixelatedFragGLESBytes    = []byte("#version 100\nprecision mediump float;\n" + pixelatedFragBody)
-	pixelatedFragGLESBytes = []byte("#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" + pixelatedFragBody)
+	pixelatedFragGLESBytes    = []byte("#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" + pixelatedFragBody)
 
 	pixelShaderPool = sync.Pool{
 		New: func() any {
