@@ -1,51 +1,67 @@
 package widgets
 
-import "fyne.io/fyne/v2"
+import (
+	"fyne.io/fyne/v2"
 
-type pixelatedBgRenderer struct {
-	bg      *PixelatedBackground
-	objects []fyne.CanvasObject
-}
+	JC "jxwatcher/core"
+)
+
+type pixelatedBgRenderer struct{ bg *PixelatedBackground }
 
 func (r *pixelatedBgRenderer) Layout(size fyne.Size) {
-	sh := r.bg.shader
-	if sh == nil {
-		return
+	r.bg.size = size
+	if r.bg.rect != nil {
+		r.bg.rect.Resize(size)
 	}
-	sh.Resize(size)
-	scale := r.bg.currentScale()
-	if sh.Uniforms != nil {
-		sh.Uniforms["u_scale"] = scale
-		sh.Uniforms["u_radius"] = r.bg.radius * scale
+	if r.bg.shader != nil {
+		r.bg.shader.Resize(size)
+		scale := float32(1.0)
+		if app := fyne.CurrentApp(); app != nil {
+			if s := app.Settings().Scale(); s > 0 {
+				scale = s
+			}
+		}
+		if r.bg.shader.Uniforms != nil {
+			r.bg.shader.Uniforms["u_scale"] = scale
+			r.bg.shader.Uniforms["u_radius"] = r.bg.radius * scale
+		}
 	}
 }
 
 func (r *pixelatedBgRenderer) MinSize() fyne.Size {
-	return fyne.Size{}
+	if r.bg.rect == nil {
+		return fyne.Size{}
+	}
+	return r.bg.rect.MinSize()
 }
 
 func (r *pixelatedBgRenderer) Refresh() {
+	if r.bg.rect != nil {
+		r.bg.rect.Refresh()
+	}
 	if r.bg.shader != nil {
 		r.bg.shader.Refresh()
 	}
 }
 
 func (r *pixelatedBgRenderer) Objects() []fyne.CanvasObject {
-	sh := r.bg.shader
-	if sh == nil {
+	if !JC.IsMobile {
+		if r.bg.shader != nil {
+			return []fyne.CanvasObject{r.bg.shader}
+		}
 		return nil
 	}
-	if len(r.objects) == 0 {
-		r.objects = []fyne.CanvasObject{sh}
-	} else {
-		r.objects[0] = sh
+	if r.bg.animating && r.bg.shader != nil && r.bg.rect != nil {
+		return []fyne.CanvasObject{r.bg.rect, r.bg.shader}
 	}
-	return r.objects
+	if r.bg.rect != nil {
+		return []fyne.CanvasObject{r.bg.rect}
+	}
+	return nil
 }
 
 func (r *pixelatedBgRenderer) Destroy() {
 	r.bg.runID.Add(1)
 	r.bg.animating = false
-	r.bg.shader = nil
-	r.objects = nil
+	r.bg.detachShaderUI()
 }

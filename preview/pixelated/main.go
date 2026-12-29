@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	JC "jxwatcher/core"
+	"jxwatcher/panels"
 	"jxwatcher/widgets"
 )
 
@@ -32,22 +33,26 @@ func (l *sizedBoxLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 }
 
-func makePreviewCard(label, priceText string, size fyne.Size, initial color.Color) (*widgets.PixelatedBackground, fyne.CanvasObject) {
+func makePreviewCard(label, prefix, initialPrice, suffix string, fontSize float32, size fyne.Size, initial color.Color) (*widgets.PixelatedBackground, *widgets.NumbersFlow, fyne.CanvasObject) {
 	bg := widgets.NewPixelatedBackground(initial, 8)
-	title := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	price := widget.NewLabelWithStyle(priceText, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	title := panels.NewPanelText(label, color.White, fontSize*0.8, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+
+	priceTarget := panels.NewPanelText("", color.White, fontSize, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	priceFlow := widgets.NewNumbersFlow(priceTarget)
+	priceFlow.SetPrefixSuffix(prefix, suffix)
+	priceFlow.SetText(initialPrice)
 
 	card := container.NewStack(
 		bg,
-		container.NewPadded(container.NewVBox(title, layout.NewSpacer(), price)),
+		container.NewPadded(container.NewVBox(title, layout.NewSpacer(), priceFlow)),
 	)
 
-	return bg, container.New(&sizedBoxLayout{size: size}, card)
+	return bg, priceFlow, container.New(&sizedBoxLayout{size: size}, card)
 }
 
 func main() {
 	a := app.New()
-	w := a.NewWindow("Pixelated S / M / L Preview")
+	w := a.NewWindow("Pixelated & NumbersFlow S / M / L Preview")
 	w.Resize(fyne.NewSize(520, 480))
 
 	JC.RegisterWorkerManager().Init()
@@ -64,12 +69,16 @@ func main() {
 	blue := color.RGBA{R: 35, G: 85, B: 165, A: 255}
 	palette := []color.Color{green, red, blue}
 
-	bgS, cardS := makePreviewCard("S (110x64)", "+4.2%", fyne.NewSize(110, 64), green)
-	bgTicker, cardTicker := makePreviewCard("Short (220x38)", "$98,420", fyne.NewSize(220, 38), green)
-	bgM, cardM := makePreviewCard("M (260x110)", "$3,412.80", fyne.NewSize(260, 110), green)
-	bgL, cardL := makePreviewCard("L (460x150)", "$98,420.50", fyne.NewSize(460, 150), green)
+	bgS, flowS, cardS := makePreviewCard("S (110x64)", "+", "4.20", "%", 13, fyne.NewSize(110, 64), green)
+	bgTicker, flowTicker, cardTicker := makePreviewCard("Short (220x38)", "$", "98,420", "", 13, fyne.NewSize(220, 38), green)
+	bgM, flowM, cardM := makePreviewCard("M (260x110)", "$", "3,412.80", "", 16, fyne.NewSize(260, 110), green)
+	bgL, flowL, cardL := makePreviewCard("L (460x150)", "$", "98,420.50", "", 22, fyne.NewSize(460, 150), green)
 
 	bgs := []*widgets.PixelatedBackground{bgS, bgTicker, bgM, bgL}
+	pricesS := []string{"4.20", "1.85", "9.64"}
+	pricesTicker := []string{"98,420", "97,890", "99,105"}
+	pricesM := []string{"3,412.80", "3,298.45", "3,510.12"}
+	pricesL := []string{"98,420.50", "97,890.15", "99,105.80"}
 
 	idx := 0
 	trigger := func() {
@@ -78,6 +87,10 @@ func main() {
 		for _, bg := range bgs {
 			bg.SetColor(next)
 		}
+		flowS.SetValue(pricesS[idx])
+		flowTicker.SetValue(pricesTicker[idx])
+		flowM.SetValue(pricesM[idx])
+		flowL.SetValue(pricesL[idx])
 	}
 
 	forceGC := func() {
@@ -91,7 +104,7 @@ func main() {
 	)
 
 	header := container.NewVBox(
-		widget.NewLabel("Live PixelatedBackground S / Short / M / L (600ms)"),
+		widget.NewLabel("Live PixelatedBackground + NumbersFlow S / Short / M / L"),
 		memLabel,
 	)
 
