@@ -106,16 +106,12 @@ var (
 
 	pixelShaderPool = sync.Pool{
 		New: func() any {
-			return newPixelShader()
+			sh := canvas.NewShader("pixelated-bg", pixelatedFragDesktopBytes, pixelatedFragGLESBytes)
+			sh.Uniforms = make(map[string]float32, 11)
+			return sh
 		},
 	}
 )
-
-func newPixelShader() *canvas.Shader {
-	sh := canvas.NewShader("pixelated-bg", pixelatedFragDesktopBytes, pixelatedFragGLESBytes)
-	sh.Uniforms = make(map[string]float32, 11)
-	return sh
-}
 
 type PixelatedBackground struct {
 	widget.BaseWidget
@@ -146,12 +142,18 @@ func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackg
 	return b
 }
 
+func (b *PixelatedBackground) newShader() *canvas.Shader {
+	sh := canvas.NewShader("pixelated-bg", pixelatedFragDesktopBytes, pixelatedFragGLESBytes)
+	sh.Uniforms = make(map[string]float32, 11)
+	return sh
+}
+
 func (b *PixelatedBackground) acquireShaderUI() *canvas.Shader {
 	if b.shader != nil {
 		return b.shader
 	}
 	if JC.IsMobile {
-		return newPixelShader()
+		return b.newShader()
 	}
 	return pixelShaderPool.Get().(*canvas.Shader)
 }
@@ -178,6 +180,23 @@ func (b *PixelatedBackground) paintSolidUI(col color.Color) {
 	b.rect.Show()
 	b.rect.Refresh()
 	b.BaseWidget.Refresh()
+}
+
+func (b *PixelatedBackground) colorToFloats(c color.Color) (float32, float32, float32, float32) {
+	if c == nil {
+		return 0, 0, 0, 0
+	}
+	nrgba := color.NRGBAModel.Convert(c).(color.NRGBA)
+	return float32(nrgba.R) / 255, float32(nrgba.G) / 255, float32(nrgba.B) / 255, float32(nrgba.A) / 255
+}
+
+func (b *PixelatedBackground) colorsEqual(a, c color.Color) bool {
+	if a == nil || c == nil {
+		return a == c
+	}
+	r1, g1, b1, a1 := a.RGBA()
+	r2, g2, b2, a2 := c.RGBA()
+	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
 }
 
 func (b *PixelatedBackground) SetPaused(paused bool) {
@@ -214,7 +233,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		return
 	}
 	fyne.Do(func() {
-		if b.destroyed.Load() || b.runID.Load() != id || colorsEqual(b.currColor, next) {
+		if b.destroyed.Load() || b.runID.Load() != id || b.colorsEqual(b.currColor, next) {
 			return
 		}
 
@@ -236,8 +255,8 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 			}
 		}
 
-		pr, pg, pb, pa := colorToFloats(prev)
-		nr, ng, nb, na := colorToFloats(next)
+		pr, pg, pb, pa := b.colorToFloats(prev)
+		nr, ng, nb, na := b.colorToFloats(next)
 
 		sh.Resize(b.rect.Size())
 		sh.Move(b.rect.Position())
@@ -320,6 +339,9 @@ func (b *PixelatedBackground) Destroy() {
 	b.runID.Add(1)
 	JC.UseAnimations().Unregister(b)
 
+	if JC.IsShuttingDown() {
+		return
+	}
 	fyne.Do(func() {
 		b.animating = false
 		b.detachShaderUI()
@@ -329,75 +351,4 @@ func (b *PixelatedBackground) Destroy() {
 
 func (b *PixelatedBackground) CreateRenderer() fyne.WidgetRenderer {
 	return &pixelatedBgRenderer{bg: b}
-}
-
-type pixelatedBgRenderer struct{ bg *PixelatedBackground }
-
-func (r *pixelatedBgRenderer) Layout(size fyne.Size) {
-	if r.bg.rect != nil {
-		r.bg.rect.Resize(size)
-	}
-	if r.bg.shader != nil {
-		r.bg.shader.Resize(size)
-		scale := float32(1.0)
-		if app := fyne.CurrentApp(); app != nil {
-			if s := app.Settings().Scale(); s > 0 {
-				scale = s
-			}
-		}
-		if r.bg.shader.Uniforms != nil {
-			r.bg.shader.Uniforms["u_scale"] = scale
-			r.bg.shader.Uniforms["u_radius"] = r.bg.radius * scale
-		}
-
-	}
-}
-
-func (r *pixelatedBgRenderer) MinSize() fyne.Size {
-	if r.bg.rect == nil {
-		return fyne.Size{}
-	}
-	return r.bg.rect.MinSize()
-}
-
-func (r *pixelatedBgRenderer) Refresh() {
-	if r.bg.rect != nil {
-		r.bg.rect.Refresh()
-	}
-	if r.bg.shader != nil && r.bg.animating {
-		r.bg.shader.Refresh()
-	}
-}
-
-func (r *pixelatedBgRenderer) Objects() []fyne.CanvasObject {
-	if r.bg.animating && r.bg.shader != nil && r.bg.rect != nil {
-		return []fyne.CanvasObject{r.bg.rect, r.bg.shader}
-	}
-	if r.bg.rect != nil {
-		return []fyne.CanvasObject{r.bg.rect}
-	}
-	return nil
-}
-
-func (r *pixelatedBgRenderer) Destroy() {
-	r.bg.runID.Add(1)
-	r.bg.animating = false
-	r.bg.detachShaderUI()
-}
-
-func colorToFloats(c color.Color) (float32, float32, float32, float32) {
-	if c == nil {
-		return 0, 0, 0, 0
-	}
-	nrgba := color.NRGBAModel.Convert(c).(color.NRGBA)
-	return float32(nrgba.R) / 255, float32(nrgba.G) / 255, float32(nrgba.B) / 255, float32(nrgba.A) / 255
-}
-
-func colorsEqual(a, b color.Color) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	r1, g1, b1, a1 := a.RGBA()
-	r2, g2, b2, a2 := b.RGBA()
-	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
 }
