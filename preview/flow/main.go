@@ -49,7 +49,6 @@ func main() {
 
 	memLabel := widget.NewLabel("Heap: -- MB | Sys: -- MB | Goroutines: --")
 
-	// Must match registered font style (Bold: true, Monospace: false)
 	target := panels.NewPanelText(
 		"98.50",
 		color.White,
@@ -109,7 +108,6 @@ func main() {
 
 	JC.Window.SetContent(content)
 
-	// Update UX memory label every 1s
 	go func() {
 		var m runtime.MemStats
 		ticker := time.NewTicker(1 * time.Second)

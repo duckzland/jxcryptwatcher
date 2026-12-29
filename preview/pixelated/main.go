@@ -68,7 +68,6 @@ func main() {
 
 	w.SetContent(container.NewPadded(container.NewBorder(header, controls, nil, nil, card)))
 
-	// Update UX memory label every 1s
 	go func() {
 		var m runtime.MemStats
 		ticker := time.NewTicker(1 * time.Second)
@@ -87,7 +86,6 @@ func main() {
 		}
 	}()
 
-	// Auto-trigger every 1.2s so you can watch transitions hands-free
 	go func() {
 		ticker := time.NewTicker(1200 * time.Millisecond)
 		defer ticker.Stop()

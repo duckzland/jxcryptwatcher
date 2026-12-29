@@ -96,7 +96,6 @@ func main() {
 
 	JC.Window.SetContent(content)
 
-	// Update UX memory label every 1s
 	go func() {
 		var m runtime.MemStats
 		ticker := time.NewTicker(1 * time.Second)
@@ -115,7 +114,6 @@ func main() {
 		}
 	}()
 
-	// Auto-cycle: show message, then fade out after 1.2s
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
