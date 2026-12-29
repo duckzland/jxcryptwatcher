@@ -1,9 +1,11 @@
 package widgets
 
 import (
+	"bytes"
 	"image/color"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -197,8 +199,9 @@ func (nf *NumbersFlow) SetValue(next string) {
 			return
 		}
 
-		plan := newFlowPlan(begin, next, nf.prefix, nf.suffix)
+		plan := acquireFlowPlan(begin, next, nf.prefix, nf.suffix)
 		if !plan.valid {
+			releaseFlowPlan(plan)
 			nf.animating = false
 			nf.renderFullTextUI(fullNext, true)
 			return
@@ -206,18 +209,19 @@ func (nf *NumbersFlow) SetValue(next string) {
 
 		nf.animating = true
 		dur := nf.duration
-		fullBegin := nf.wrapUI(begin)
+		fullBegin := plan.fullStart
 
 		nf.target.SetText(fullNext)
 		nf.Resize(nf.target.MinSize())
 		nf.target.SetText(fullBegin)
 
 		JC.UseAnimations().Enqueue(nil, func() {
+			defer releaseFlowPlan(plan)
+
 			ticker := time.NewTicker(50 * time.Millisecond)
 			defer ticker.Stop()
 
 			start := time.Now()
-			last := fullBegin
 
 			for range ticker.C {
 				if nf.destroyed.Load() || nf.runID.Load() != id {
@@ -235,8 +239,7 @@ func (nf *NumbersFlow) SetValue(next string) {
 				}
 
 				rawT := float64(time.Since(start)) / float64(dur)
-				if step := plan.step(easeInOutCubic(rawT)); step != last {
-					last = step
+				if step, ok := plan.step(easeInOutCubic(rawT)); ok {
 					fyne.Do(func() {
 						if !nf.destroyed.Load() && !nf.paused && nf.animating && nf.runID.Load() == id {
 							nf.renderFullTextUI(step, false)
@@ -337,10 +340,14 @@ type flowPlan struct {
 	numDigits   int
 	ra          [32]rune
 	rb          [32]rune
+	out         [32]rune
 	digits      [32]int
 	weights     [32]float64
 	acc         [32]float64
 	total       float64
+	buf         [96]byte
+	lastBuf     [96]byte
+	lastLen     int
 }
 
 func newFlowPlan(startVal, endVal, outerPrefix, outerSuffix string) flowPlan {
@@ -458,16 +465,125 @@ func newFlowPlan(startVal, endVal, outerPrefix, outerSuffix string) flowPlan {
 	return p
 }
 
-func (p *flowPlan) step(t float64) string {
-	if !p.valid || t >= 1 {
-		return p.fullEnd
+func buildFlowPlan(p *flowPlan, startVal, endVal string) {
+	p.commas = strings.ContainsRune(startVal, ',') || strings.ContainsRune(endVal, ',')
+
+	var raBuf, rbBuf [32]rune
+	lenA, lenB := 0, 0
+	for _, r := range startVal {
+		if r != ',' && lenA < 32 {
+			raBuf[lenA] = r
+			lenA++
+		}
 	}
-	if t <= 0 {
-		return p.fullStart
+	for _, r := range endVal {
+		if r != ',' && lenB < 32 {
+			rbBuf[lenB] = r
+			lenB++
+		}
 	}
 
-	var out [32]rune
-	copy(out[:p.length], p.rb[:p.length])
+	da, db := -1, -1
+	for i := 0; i < lenA; i++ {
+		if raBuf[i] == '.' {
+			da = i
+			break
+		}
+	}
+	for i := 0; i < lenB; i++ {
+		if rbBuf[i] == '.' {
+			db = i
+			break
+		}
+	}
+
+	if da == -1 && db == -1 {
+		n := max(lenA, lenB)
+		if n > 32 {
+			return
+		}
+		p.length = n
+		for i := 0; i < n; i++ {
+			p.ra[i] = fixedRuneAt(raBuf[:lenA], i-(n-lenA), '0')
+			p.rb[i] = fixedRuneAt(rbBuf[:lenB], i-(n-lenB), '0')
+		}
+	} else {
+		if da == -1 {
+			da = lenA
+		}
+		if db == -1 {
+			db = lenB
+		}
+		maxInt := max(da, db)
+		total := maxInt + max(lenA-da, lenB-db)
+		if total > 32 {
+			return
+		}
+		p.length = total
+		for i := 0; i < total; i++ {
+			off := i - maxInt
+			pad := ' '
+			if off < 0 {
+				pad = '0'
+			}
+			p.ra[i] = fixedRuneAt(raBuf[:lenA], da+off, pad)
+			p.rb[i] = fixedRuneAt(rbBuf[:lenB], db+off, pad)
+		}
+	}
+
+	for i := 0; i < p.length; i++ {
+		if unicode.IsDigit(p.rb[i]) {
+			p.digits[p.numDigits] = i
+			p.numDigits++
+		}
+	}
+	if p.numDigits == 0 {
+		return
+	}
+
+	for ord := 0; ord < p.numDigits; ord++ {
+		pos := p.digits[ord]
+		if p.ra[pos] != p.rb[pos] && unicode.IsDigit(p.ra[pos]) && unicode.IsDigit(p.rb[pos]) {
+			p.first = ord
+			break
+		}
+	}
+	if p.first == -1 {
+		return
+	}
+
+	for ord := p.first; ord < p.numDigits; ord++ {
+		pos := p.digits[ord]
+		sd, td := int(p.ra[pos]-'0'), int(p.rb[pos]-'0')
+		if p.ra[pos] == p.rb[pos] {
+			sd = 0
+		}
+		p.weights[ord] = math.Max(2.0, math.Abs(float64(td-sd)))
+		p.total += p.weights[ord]
+	}
+
+	running := 0.0
+	for ord := p.numDigits - 1; ord >= p.first; ord-- {
+		p.acc[ord] = running
+		running += p.weights[ord]
+	}
+
+	p.valid = true
+}
+
+func (p *flowPlan) step(t float64) (string, bool) {
+	if !p.valid || t >= 1 {
+		if p.lastLen == len(p.fullEnd) && string(p.lastBuf[:p.lastLen]) == p.fullEnd {
+			return "", false
+		}
+		p.lastLen = copy(p.lastBuf[:], p.fullEnd)
+		return p.fullEnd, true
+	}
+	if t <= 0 {
+		return "", false
+	}
+
+	copy(p.out[:p.length], p.rb[:p.length])
 
 	for ord := p.first; ord < p.numDigits; ord++ {
 		pos := p.digits[ord]
@@ -485,13 +601,26 @@ func (p *flowPlan) step(t float64) string {
 			sd = 0
 		}
 		stepped := int(math.Round(float64(sd) + float64(td-sd)*pVal))
-		out[pos] = rune('0' + max(0, min(9, stepped)))
+		p.out[pos] = rune('0' + max(0, min(9, stepped)))
 	}
 
-	return formatRolledNumber(out[:p.length], p.commas, p.outerPrefix, p.outerSuffix)
+	n, fallback := formatRolledBytes(p.buf[:], p.out[:p.length], p.commas, p.outerPrefix, p.outerSuffix)
+	if fallback != "" {
+		if p.lastLen == len(fallback) && bytes.Equal(p.lastBuf[:p.lastLen], []byte(fallback)) {
+			return "", false
+		}
+		p.lastLen = copy(p.lastBuf[:], fallback)
+		return fallback, true
+	}
+
+	if n == p.lastLen && bytes.Equal(p.buf[:n], p.lastBuf[:p.lastLen]) {
+		return "", false
+	}
+	p.lastLen = copy(p.lastBuf[:], p.buf[:n])
+	return string(p.buf[:n]), true
 }
 
-func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix string) string {
+func formatRolledBytes(dst []byte, runes []rune, commas bool, outerPrefix, outerSuffix string) (int, string) {
 	end := len(runes)
 	for end > 0 && runes[end-1] == ' ' {
 		end--
@@ -523,22 +652,21 @@ func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix stri
 		intLen = dotIdx
 	}
 
-	var stackBuf [96]byte
 	n := 0
 	appendStr := func(s string) bool {
-		if n+len(s) > len(stackBuf) {
+		if n+len(s) > len(dst) {
 			return false
 		}
-		n += copy(stackBuf[n:], s)
+		n += copy(dst[n:], s)
 		return true
 	}
 	appendRunes := func(rs []rune) bool {
 		for _, r := range rs {
 			if r < 128 {
-				if n+1 > len(stackBuf) {
+				if n+1 > len(dst) {
 					return false
 				}
-				stackBuf[n] = byte(r)
+				dst[n] = byte(r)
 				n++
 			} else {
 				if !appendStr(string(r)) {
@@ -552,7 +680,7 @@ func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix stri
 	if appendStr(outerPrefix) && appendRunes(innerPrefix) {
 		if !commas || intLen <= 3 {
 			if appendRunes(num) && appendStr(outerSuffix) {
-				return string(stackBuf[:n])
+				return n, ""
 			}
 		} else {
 			rem := intLen % 3
@@ -562,11 +690,11 @@ func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix stri
 			}
 			for k := rem; ok && k < intLen; k += 3 {
 				if k > 0 {
-					if n+1 > len(stackBuf) {
+					if n+1 > len(dst) {
 						ok = false
 						break
 					}
-					stackBuf[n] = ','
+					dst[n] = ','
 					n++
 				}
 				ok = appendRunes(num[k : k+3])
@@ -575,10 +703,45 @@ func formatRolledNumber(runes []rune, commas bool, outerPrefix, outerSuffix stri
 				ok = appendRunes(num[dotIdx:])
 			}
 			if ok && appendStr(outerSuffix) {
-				return string(stackBuf[:n])
+				return n, ""
 			}
 		}
 	}
 
-	return outerPrefix + string(innerPrefix) + string(num) + outerSuffix
+	return 0, outerPrefix + string(innerPrefix) + string(num) + outerSuffix
+}
+
+var flowPlanPool = sync.Pool{
+	New: func() any {
+		return &flowPlan{}
+	},
+}
+
+func acquireFlowPlan(startVal, endVal, outerPrefix, outerSuffix string) *flowPlan {
+	p := flowPlanPool.Get().(*flowPlan)
+	p.valid = false
+	p.fullStart = outerPrefix + startVal + outerSuffix
+	p.fullEnd = outerPrefix + endVal + outerSuffix
+	p.outerPrefix = outerPrefix
+	p.outerSuffix = outerSuffix
+	p.commas = false
+	p.length = 0
+	p.first = -1
+	p.numDigits = 0
+	p.total = 0
+	p.lastLen = copy(p.lastBuf[:], p.fullStart)
+
+	buildFlowPlan(p, startVal, endVal)
+	return p
+}
+
+func releaseFlowPlan(p *flowPlan) {
+	if p == nil {
+		return
+	}
+	p.fullStart = ""
+	p.fullEnd = ""
+	p.outerPrefix = ""
+	p.outerSuffix = ""
+	flowPlanPool.Put(p)
 }
