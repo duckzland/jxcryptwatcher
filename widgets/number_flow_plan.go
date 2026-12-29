@@ -1,7 +1,6 @@
 package widgets
 
 import (
-	"bytes"
 	"math"
 	"strings"
 	"sync"
@@ -215,14 +214,14 @@ func (p *numberFlowPlan) step(t float64) (string, bool) {
 
 	n, fallback := p.formatRolledBytes()
 	if fallback != "" {
-		if p.lastLen == len(fallback) && bytes.Equal(p.lastBuf[:p.lastLen], []byte(fallback)) {
+		if p.lastLen == len(fallback) && string(p.lastBuf[:p.lastLen]) == fallback {
 			return "", false
 		}
 		p.lastLen = copy(p.lastBuf[:], fallback)
 		return fallback, true
 	}
 
-	if n == p.lastLen && bytes.Equal(p.buf[:n], p.lastBuf[:p.lastLen]) {
+	if n == p.lastLen && string(p.buf[:n]) == string(p.lastBuf[:p.lastLen]) {
 		return "", false
 	}
 	p.lastLen = copy(p.lastBuf[:], p.buf[:n])

@@ -186,8 +186,20 @@ func (b *PixelatedBackground) colorToFloats(c color.Color) (float32, float32, fl
 	if c == nil {
 		return 0, 0, 0, 0
 	}
-	nrgba := color.NRGBAModel.Convert(c).(color.NRGBA)
-	return float32(nrgba.R) / 255, float32(nrgba.G) / 255, float32(nrgba.B) / 255, float32(nrgba.A) / 255
+	switch v := c.(type) {
+	case color.NRGBA:
+		return float32(v.R) / 255, float32(v.G) / 255, float32(v.B) / 255, float32(v.A) / 255
+	case color.RGBA:
+		if v.A == 255 {
+			return float32(v.R) / 255, float32(v.G) / 255, float32(v.B) / 255, 1
+		}
+	}
+	r, g, b1, a := c.RGBA()
+	if a == 0 {
+		return 0, 0, 0, 0
+	}
+	fa := float32(a) / 65535
+	return (float32(r) / 65535) / fa, (float32(g) / 65535) / fa, (float32(b1) / 65535) / fa, fa
 }
 
 func (b *PixelatedBackground) colorsEqual(a, c color.Color) bool {
@@ -310,7 +322,6 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 						return
 					}
 					b.shader.Uniforms["u_progress"] = t
-					b.shader.Refresh()
 					b.BaseWidget.Refresh()
 				})
 			}
