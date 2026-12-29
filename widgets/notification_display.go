@@ -16,12 +16,7 @@ import (
 
 var notificationContainer *notificationDisplay
 
-var fadeAlphas = [...]uint8{255, 160, 80, 0}
-
-type notifyCacheKey struct {
-	text  string
-	width int
-}
+var fadeAlphas = [...]uint8{160, 80, 0}
 
 type notificationDisplay struct {
 	widget.BaseWidget
@@ -35,7 +30,7 @@ type notificationDisplay struct {
 	img       *canvas.Image
 	activeTpl *image.NRGBA
 	fadeImg   *image.NRGBA
-	cache     map[notifyCacheKey]*image.NRGBA
+	cache     map[string]*image.NRGBA
 	color     color.Color
 	paused    bool
 
@@ -150,6 +145,7 @@ func (w *notificationDisplay) ClearText() {
 			})
 		}
 
+		<-ticker.C
 		if !w.destroyed.Load() && w.fadeID.Load() == id {
 			fyne.Do(func() {
 				if !w.destroyed.Load() && w.fadeID.Load() == id {
@@ -171,12 +167,27 @@ func (w *notificationDisplay) SetAlpha(a uint8) {
 	}
 
 	bounds := w.activeTpl.Bounds()
-	if w.fadeImg == nil || w.fadeImg.Bounds() != bounds {
-		w.fadeImg = image.NewNRGBA(bounds)
+	needW, needH := bounds.Dx(), bounds.Dy()
+	if w.fadeImg == nil || w.fadeImg.Bounds().Dx() < needW || w.fadeImg.Bounds().Dy() < needH {
+		maxW := needW
+		maxH := needH
+		if w.fadeImg != nil {
+			maxW = max(maxW, w.fadeImg.Bounds().Dx())
+			maxH = max(maxH, w.fadeImg.Bounds().Dy())
+		}
+		w.fadeImg = image.NewNRGBA(image.Rect(0, 0, maxW, maxH))
 	}
-	copy(w.fadeImg.Pix, w.activeTpl.Pix)
-	JC.SetImageAlpha(w.fadeImg, a)
-	w.img.Image = w.fadeImg
+
+	sub := w.fadeImg.SubImage(bounds).(*image.NRGBA)
+	rowBytes := needW * 4
+	for y := 0; y < needH; y++ {
+		srcOff := y * w.activeTpl.Stride
+		dstOff := y * sub.Stride
+		copy(sub.Pix[dstOff:dstOff+rowBytes], w.activeTpl.Pix[srcOff:srcOff+rowBytes])
+	}
+
+	JC.SetImageAlpha(sub, a)
+	w.img.Image = sub
 	w.img.Refresh()
 }
 
@@ -197,14 +208,13 @@ func (w *notificationDisplay) rasterizeUI() {
 		return
 	}
 
-	key := notifyCacheKey{text: w.text, width: int(w.pSize.Width)}
-	tpl, ok := w.cache[key]
+	tpl, ok := w.cache[w.text]
 	if !ok || tpl == nil {
 		tpl = JC.RasterizeText(nil, w.text, w.textStyle, w.textSize, fyne.TextAlignCenter, w.color)
 		if tpl == nil {
 			return
 		}
-		w.cache[key] = tpl
+		w.cache[w.text] = tpl
 	}
 
 	w.activeTpl = tpl
@@ -248,14 +258,16 @@ func NotificationInit() {
 
 func NewNotificationDisplay() *notificationDisplay {
 	c := JC.UseTheme().GetColor(theme.ColorNameForeground)
+	initBuf := image.NewNRGBA(image.Rect(0, 0, 260, 24))
 	w := &notificationDisplay{
 		text:      JC.STRING_EMPTY,
 		color:     c,
 		textSize:  JC.UseTheme().Size(JC.SizeNotificationText),
 		textStyle: fyne.TextStyle{Bold: false},
 		padding:   10,
-		cache:     make(map[notifyCacheKey]*image.NRGBA, 32),
-		img:       canvas.NewImageFromImage(image.NewNRGBA(image.Rect(0, 0, 200, 18))),
+		fadeImg:   initBuf,
+		cache:     make(map[string]*image.NRGBA, 32),
+		img:       canvas.NewImageFromImage(initBuf),
 	}
 
 	w.img.FillMode = canvas.ImageFillOriginal
