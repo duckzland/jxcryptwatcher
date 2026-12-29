@@ -1,10 +1,13 @@
 package widgets
 
 import (
+	"bytes"
 	"math"
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
+	"unsafe"
 )
 
 var numberFlowPlanPool = sync.Pool{
@@ -30,7 +33,8 @@ type numberFlowPlan struct {
 	weights     [32]float64
 	acc         [32]float64
 	total       float64
-	buf         [96]byte
+	bufs        [2][96]byte
+	bufFlip     int
 	lastBuf     [96]byte
 	lastLen     int
 }
@@ -49,6 +53,7 @@ func (p *numberFlowPlan) acquire(startVal, endVal, outerPrefix, outerSuffix stri
 	p.first = -1
 	p.numDigits = 0
 	p.total = 0
+	p.bufFlip = 0
 	p.lastLen = copy(p.lastBuf[:], p.fullStart)
 
 	p.build(startVal, endVal)
@@ -179,9 +184,16 @@ func (p *numberFlowPlan) build(startVal, endVal string) {
 	p.valid = true
 }
 
+func (p *numberFlowPlan) lastString() string {
+	if p.lastLen == 0 {
+		return ""
+	}
+	return unsafe.String(&p.lastBuf[0], p.lastLen)
+}
+
 func (p *numberFlowPlan) step(t float64) (string, bool) {
 	if !p.valid || t >= 1 {
-		if p.lastLen == len(p.fullEnd) && string(p.lastBuf[:p.lastLen]) == p.fullEnd {
+		if p.lastLen == len(p.fullEnd) && p.lastString() == p.fullEnd {
 			return "", false
 		}
 		p.lastLen = copy(p.lastBuf[:], p.fullEnd)
@@ -212,23 +224,56 @@ func (p *numberFlowPlan) step(t float64) (string, bool) {
 		p.out[pos] = rune('0' + max(0, min(9, stepped)))
 	}
 
-	n, fallback := p.formatRolledBytes()
+	dst := p.bufs[p.bufFlip][:]
+	n, fallback := p.formatRolledBytes(dst)
 	if fallback != "" {
-		if p.lastLen == len(fallback) && string(p.lastBuf[:p.lastLen]) == fallback {
+		if p.lastLen == len(fallback) && p.lastString() == fallback {
 			return "", false
 		}
 		p.lastLen = copy(p.lastBuf[:], fallback)
 		return fallback, true
 	}
 
-	if n == p.lastLen && string(p.buf[:n]) == string(p.lastBuf[:p.lastLen]) {
+	if n == p.lastLen && bytes.Equal(dst[:n], p.lastBuf[:p.lastLen]) {
 		return "", false
 	}
-	p.lastLen = copy(p.lastBuf[:], p.buf[:n])
-	return string(p.buf[:n]), true
+
+	p.lastLen = copy(p.lastBuf[:], dst[:n])
+	p.bufFlip ^= 1
+	if n == 0 {
+		return "", true
+	}
+	return unsafe.String(&dst[0], n), true
 }
 
-func (p *numberFlowPlan) formatRolledBytes() (int, string) {
+func appendStrBuf(dst []byte, n int, s string) (int, bool) {
+	if n+len(s) > len(dst) {
+		return n, false
+	}
+	return n + copy(dst[n:], s), true
+}
+
+func appendRunesBuf(dst []byte, n int, rs []rune) (int, bool) {
+	for _, r := range rs {
+		if r < utf8.RuneSelf {
+			if n+1 > len(dst) {
+				return n, false
+			}
+			dst[n] = byte(r)
+			n++
+		} else {
+			var enc [utf8.UTFMax]byte
+			w := utf8.EncodeRune(enc[:], r)
+			if n+w > len(dst) {
+				return n, false
+			}
+			n += copy(dst[n:], enc[:w])
+		}
+	}
+	return n, true
+}
+
+func (p *numberFlowPlan) formatRolledBytes(dst []byte) (int, string) {
 	runes := p.out[:p.length]
 	end := len(runes)
 	for end > 0 && runes[end-1] == ' ' {
@@ -261,58 +306,43 @@ func (p *numberFlowPlan) formatRolledBytes() (int, string) {
 		intLen = dotIdx
 	}
 
-	dst := p.buf[:]
 	n := 0
-	appendStr := func(s string) bool {
-		if n+len(s) > len(dst) {
-			return false
-		}
-		n += copy(dst[n:], s)
-		return true
+	var ok bool
+	if n, ok = appendStrBuf(dst, n, p.outerPrefix); !ok {
+		return 0, p.outerPrefix + string(innerPrefix) + string(num) + p.outerSuffix
 	}
-	appendRunes := func(rs []rune) bool {
-		for _, r := range rs {
-			if r < 128 {
-				if n+1 > len(dst) {
-					return false
-				}
-				dst[n] = byte(r)
-				n++
-			} else {
-				if !appendStr(string(r)) {
-					return false
-				}
-			}
-		}
-		return true
+	if n, ok = appendRunesBuf(dst, n, innerPrefix); !ok {
+		return 0, p.outerPrefix + string(innerPrefix) + string(num) + p.outerSuffix
 	}
 
-	if appendStr(p.outerPrefix) && appendRunes(innerPrefix) {
-		if !p.commas || intLen <= 3 {
-			if appendRunes(num) && appendStr(p.outerSuffix) {
+	if !p.commas || intLen <= 3 {
+		if n, ok = appendRunesBuf(dst, n, num); ok {
+			if n, ok = appendStrBuf(dst, n, p.outerSuffix); ok {
 				return n, ""
 			}
-		} else {
-			rem := intLen % 3
-			ok := true
-			if rem > 0 {
-				ok = appendRunes(num[:rem])
-			}
-			for k := rem; ok && k < intLen; k += 3 {
-				if k > 0 {
-					if n+1 > len(dst) {
-						ok = false
-						break
-					}
-					dst[n] = ','
-					n++
+		}
+	} else {
+		rem := intLen % 3
+		ok = true
+		if rem > 0 {
+			n, ok = appendRunesBuf(dst, n, num[:rem])
+		}
+		for k := rem; ok && k < intLen; k += 3 {
+			if k > 0 {
+				if n+1 > len(dst) {
+					ok = false
+					break
 				}
-				ok = appendRunes(num[k : k+3])
+				dst[n] = ','
+				n++
 			}
-			if ok && dotIdx != -1 {
-				ok = appendRunes(num[dotIdx:])
-			}
-			if ok && appendStr(p.outerSuffix) {
+			n, ok = appendRunesBuf(dst, n, num[k:k+3])
+		}
+		if ok && dotIdx != -1 {
+			n, ok = appendRunesBuf(dst, n, num[dotIdx:])
+		}
+		if ok {
+			if n, ok = appendStrBuf(dst, n, p.outerSuffix); ok {
 				return n, ""
 			}
 		}

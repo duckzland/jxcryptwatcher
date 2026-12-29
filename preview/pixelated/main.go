@@ -17,10 +17,38 @@ import (
 	"jxwatcher/widgets"
 )
 
+type sizedBoxLayout struct {
+	size fyne.Size
+}
+
+func (l *sizedBoxLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return l.size
+}
+
+func (l *sizedBoxLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		o.Resize(size)
+		o.Move(fyne.NewPos(0, 0))
+	}
+}
+
+func makePreviewCard(label, priceText string, size fyne.Size, initial color.Color) (*widgets.PixelatedBackground, fyne.CanvasObject) {
+	bg := widgets.NewPixelatedBackground(initial, 8)
+	title := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	price := widget.NewLabelWithStyle(priceText, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+
+	card := container.NewStack(
+		bg,
+		container.NewPadded(container.NewVBox(title, layout.NewSpacer(), price)),
+	)
+
+	return bg, container.New(&sizedBoxLayout{size: size}, card)
+}
+
 func main() {
 	a := app.New()
-	w := a.NewWindow("Pixelated & NumbersFlow Preview")
-	w.Resize(fyne.NewSize(420, 280))
+	w := a.NewWindow("Pixelated S / M / L Preview")
+	w.Resize(fyne.NewSize(520, 480))
 
 	JC.RegisterWorkerManager().Init()
 	JC.RegisterAnimationManager().Init(4)
@@ -36,19 +64,20 @@ func main() {
 	blue := color.RGBA{R: 35, G: 85, B: 165, A: 255}
 	palette := []color.Color{green, red, blue}
 
-	bg := widgets.NewPixelatedBackground(green, 10)
-	title := widget.NewLabelWithStyle("BTC / USDT", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	price := widget.NewLabelWithStyle("$98,420.50", fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	bgS, cardS := makePreviewCard("S (110x64)", "+4.2%", fyne.NewSize(110, 64), green)
+	bgTicker, cardTicker := makePreviewCard("Short (220x38)", "$98,420", fyne.NewSize(220, 38), green)
+	bgM, cardM := makePreviewCard("M (260x110)", "$3,412.80", fyne.NewSize(260, 110), green)
+	bgL, cardL := makePreviewCard("L (460x150)", "$98,420.50", fyne.NewSize(460, 150), green)
 
-	card := container.NewStack(
-		bg,
-		container.NewPadded(container.NewVBox(title, layout.NewSpacer(), price)),
-	)
+	bgs := []*widgets.PixelatedBackground{bgS, bgTicker, bgM, bgL}
 
 	idx := 0
 	trigger := func() {
 		idx = (idx + 1) % len(palette)
-		bg.SetColor(palette[idx])
+		next := palette[idx]
+		for _, bg := range bgs {
+			bg.SetColor(next)
+		}
 	}
 
 	forceGC := func() {
@@ -62,11 +91,17 @@ func main() {
 	)
 
 	header := container.NewVBox(
-		widget.NewLabel("Live PixelatedBackground Preview (600ms)"),
+		widget.NewLabel("Live PixelatedBackground S / Short / M / L (600ms)"),
 		memLabel,
 	)
 
-	w.SetContent(container.NewPadded(container.NewBorder(header, controls, nil, nil, card)))
+	grid := container.NewVBox(
+		container.NewHBox(cardS, cardTicker),
+		cardM,
+		cardL,
+	)
+
+	w.SetContent(container.NewPadded(container.NewBorder(header, controls, nil, nil, grid)))
 
 	go func() {
 		var m runtime.MemStats

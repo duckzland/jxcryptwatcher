@@ -2,7 +2,6 @@ package widgets
 
 import (
 	"image/color"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,9 +27,7 @@ uniform float u_nextG;
 uniform float u_nextB;
 uniform float u_nextA;
 
-const float MIN_COLS = 4.0;
-const float MAX_COLS = 18.0;
-const float GLOW = 0.85;
+const float GLOW = 0.35;
 const vec4 CELL_COLOR = vec4(1.0, 0.95, 0.7, 1.0);
 
 float hash21(vec2 p) {
@@ -52,7 +49,6 @@ void main() {
     float mask = 1.0 - smoothstep(-1.0, 1.0, dist);
     if (mask <= 0.0) discard;
 
-    vec4 prevColor = vec4(u_prevR, u_prevG, u_prevB, u_prevA);
     vec4 nextColor = vec4(u_nextR, u_nextG, u_nextB, u_nextA);
 
     if (u_progress >= 1.0 || panelSize.x <= 1.0 || panelSize.y <= 1.0) {
@@ -60,10 +56,29 @@ void main() {
         return;
     }
 
+    vec4 prevColor = vec4(u_prevR, u_prevG, u_prevB, u_prevA);
+    vec2 logicalSize = panelSize / autoScale;
     vec2 uv = clamp(localPx / panelSize, 0.0, 1.0);
     float progress = u_progress;
 
-    float cols = clamp(floor(panelSize.x / (24.0 * autoScale) + 0.5), MIN_COLS, MAX_COLS);
+    float baseCell = 24.0;
+    float minCols = 8.0;
+    float maxCols = 24.0;
+
+    if (logicalSize.x < 140.0) {
+        baseCell = 10.0;
+        minCols = 5.0;
+        maxCols = 16.0;
+    } else if (logicalSize.x < 360.0) {
+        baseCell = 15.0;
+        minCols = 6.0;
+        maxCols = 24.0;
+    }
+
+    float maxCellByHeight = max(panelSize.y / 3.0, 6.0 * autoScale);
+    float targetCellPx = min(baseCell * autoScale, maxCellByHeight);
+
+    float cols = clamp(floor(panelSize.x / targetCellPx + 0.5), minCols, maxCols);
     float cellSize = panelSize.x / cols;
     float rows = max(floor(panelSize.y / cellSize + 0.5), 2.0);
 
@@ -74,7 +89,6 @@ void main() {
     );
     vec2 f = fract(uv * vec2(cols, rows));
 
-    // Bounded, trig-free hash spread evenly across [0.05, 0.85]
     float born = 0.05 + hash21(cell + vec2(7.0, 13.0)) * 0.80;
     float flashDur = 0.10;
 
@@ -103,14 +117,6 @@ void main() {
 var (
 	pixelatedFragDesktopBytes = []byte("#version 120\n" + pixelatedFragBody)
 	pixelatedFragGLESBytes    = []byte("#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" + pixelatedFragBody)
-
-	pixelShaderPool = sync.Pool{
-		New: func() any {
-			sh := canvas.NewShader("pixelated-bg", pixelatedFragDesktopBytes, pixelatedFragGLESBytes)
-			sh.Uniforms = make(map[string]float32, 11)
-			return sh
-		},
-	}
 )
 
 type PixelatedBackground struct {
@@ -119,7 +125,6 @@ type PixelatedBackground struct {
 	paused    bool
 	animating bool
 	destroyed atomic.Bool
-	rect      *canvas.Rectangle
 	shader    *canvas.Shader
 	radius    float32
 	duration  time.Duration
@@ -127,15 +132,13 @@ type PixelatedBackground struct {
 }
 
 func NewPixelatedBackground(initial color.Color, radius float32) *PixelatedBackground {
-	rect := canvas.NewRectangle(initial)
-	rect.CornerRadius = radius
-
 	b := &PixelatedBackground{
-		rect:      rect,
 		currColor: initial,
 		radius:    radius,
 		duration:  600 * time.Millisecond,
 	}
+	b.shader = b.newShader()
+	b.syncUniformsUI(initial, initial, 1.0)
 	b.ExtendBaseWidget(b)
 	JC.UseAnimations().Register(b)
 
@@ -148,38 +151,44 @@ func (b *PixelatedBackground) newShader() *canvas.Shader {
 	return sh
 }
 
-func (b *PixelatedBackground) acquireShaderUI() *canvas.Shader {
-	if b.shader != nil {
-		return b.shader
+func (b *PixelatedBackground) currentScale() float32 {
+	if app := fyne.CurrentApp(); app != nil {
+		if s := app.Settings().Scale(); s > 0 {
+			return s
+		}
 	}
-	if JC.IsMobile {
-		return b.newShader()
-	}
-	return pixelShaderPool.Get().(*canvas.Shader)
+	return 1.0
 }
 
-func (b *PixelatedBackground) detachShaderUI() {
+func (b *PixelatedBackground) syncUniformsUI(prev, next color.Color, progress float32) {
 	if b.shader == nil {
 		return
 	}
-	sh := b.shader
-	b.shader = nil
-	if !JC.IsMobile && !b.destroyed.Load() && !b.paused {
-		pixelShaderPool.Put(sh)
-	}
+	scale := b.currentScale()
+	pr, pg, pb, pa := b.colorToFloats(prev)
+	nr, ng, nb, na := b.colorToFloats(next)
+
+	u := b.shader.Uniforms
+	u["u_scale"] = scale
+	u["u_radius"] = b.radius * scale
+	u["u_prevR"] = pr
+	u["u_prevG"] = pg
+	u["u_prevB"] = pb
+	u["u_prevA"] = pa
+	u["u_nextR"] = nr
+	u["u_nextG"] = ng
+	u["u_nextB"] = nb
+	u["u_nextA"] = na
+	u["u_progress"] = progress
 }
 
 func (b *PixelatedBackground) paintSolidUI(col color.Color) {
 	b.animating = false
-	b.detachShaderUI()
-	if b.destroyed.Load() || b.rect == nil {
+	if b.destroyed.Load() || b.shader == nil {
 		return
 	}
-	b.rect.FillColor = col
-	b.rect.CornerRadius = b.radius
-	b.rect.Show()
-	b.rect.Refresh()
-	b.BaseWidget.Refresh()
+	b.syncUniformsUI(col, col, 1.0)
+	b.shader.Refresh()
 }
 
 func (b *PixelatedBackground) colorToFloats(c color.Color) (float32, float32, float32, float32) {
@@ -221,6 +230,15 @@ func (b *PixelatedBackground) SetPaused(paused bool) {
 			return
 		}
 		b.paused = paused
+		if !paused && JC.IsMobile {
+			sz := fyne.Size{}
+			if b.shader != nil {
+				sz = b.shader.Size()
+			}
+			b.shader = b.newShader()
+			b.shader.Resize(sz)
+			b.BaseWidget.Refresh()
+		}
 		b.paintSolidUI(b.currColor)
 	})
 }
@@ -253,42 +271,15 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 		wasAnimating := b.animating
 		b.currColor = next
 
-		if wasAnimating || b.paused || !b.BaseWidget.Visible() || b.rect == nil {
+		if wasAnimating || b.paused || !b.BaseWidget.Visible() || b.shader == nil {
 			b.paintSolidUI(next)
 			return
 		}
 
-		sh := b.acquireShaderUI()
-
-		scale := float32(1.0)
-		if app := fyne.CurrentApp(); app != nil {
-			if s := app.Settings().Scale(); s > 0 {
-				scale = s
-			}
-		}
-
-		pr, pg, pb, pa := b.colorToFloats(prev)
-		nr, ng, nb, na := b.colorToFloats(next)
-
-		sh.Resize(b.rect.Size())
-		sh.Move(b.rect.Position())
-		u := sh.Uniforms
-		u["u_scale"] = scale
-		u["u_radius"] = b.radius * scale
-		u["u_prevR"] = pr
-		u["u_prevG"] = pg
-		u["u_prevB"] = pb
-		u["u_prevA"] = pa
-		u["u_nextR"] = nr
-		u["u_nextG"] = ng
-		u["u_nextB"] = nb
-		u["u_nextA"] = na
-		u["u_progress"] = 0.0
-
-		b.shader = sh
+		b.syncUniformsUI(prev, next, 0.0)
 		b.animating = true
 		dur := b.duration
-		b.BaseWidget.Refresh()
+		b.shader.Refresh()
 
 		JC.UseAnimations().Enqueue(nil, func() {
 			ticker := time.NewTicker(16 * time.Millisecond)
@@ -322,7 +313,7 @@ func (b *PixelatedBackground) SetColor(next color.Color) {
 						return
 					}
 					b.shader.Uniforms["u_progress"] = t
-					b.BaseWidget.Refresh()
+					b.shader.Refresh()
 				})
 			}
 		})
@@ -355,8 +346,7 @@ func (b *PixelatedBackground) Destroy() {
 	}
 	fyne.Do(func() {
 		b.animating = false
-		b.detachShaderUI()
-		b.rect = nil
+		b.shader = nil
 	})
 }
 
