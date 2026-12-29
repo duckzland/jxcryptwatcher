@@ -170,9 +170,7 @@ func RasterizeText(dst *image.NRGBA, text string, textStyle fyne.TextStyle, text
 	if dst == nil || width > dst.Bounds().Dx() || height > dst.Bounds().Dy() {
 		dst = image.NewNRGBA(image.Rect(0, 0, width, height))
 	} else {
-		for i := range dst.Pix {
-			dst.Pix[i] = 0
-		}
+		clear(dst.Pix)
 	}
 
 	dx := 0
