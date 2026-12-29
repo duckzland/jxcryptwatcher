@@ -18,6 +18,11 @@ var notificationContainer *notificationDisplay
 
 var fadeAlphas = [...]uint8{255, 160, 80, 0}
 
+type notifyCacheKey struct {
+	text  string
+	width int
+}
+
 type notificationDisplay struct {
 	widget.BaseWidget
 
@@ -28,6 +33,9 @@ type notificationDisplay struct {
 	cSize     fyne.Size
 	pSize     fyne.Size
 	img       *canvas.Image
+	activeTpl *image.NRGBA
+	fadeImg   *image.NRGBA
+	cache     map[notifyCacheKey]*image.NRGBA
 	color     color.Color
 	paused    bool
 
@@ -47,8 +55,12 @@ func (w *notificationDisplay) MinSize() fyne.Size {
 	if w.cSize != (fyne.Size{}) {
 		return w.cSize
 	}
-	width := JC.MeasureText(w.text, w.textSize, w.textStyle)
 	height := w.textSize * 1.35
+	if w.text == JC.STRING_EMPTY {
+		w.cSize = fyne.NewSize(0, height)
+		return w.cSize
+	}
+	width := JC.MeasureText(w.text, w.textSize, w.textStyle)
 	w.cSize = fyne.NewSize(width, height)
 	return w.cSize
 }
@@ -100,14 +112,14 @@ func (w *notificationDisplay) setTextUI(msg string) {
 	w.cSize = fyne.Size{}
 
 	if w.text == JC.STRING_EMPTY {
+		w.activeTpl = nil
 		w.Hide()
 		return
 	}
 
 	w.Show()
-	w.MinSize()
-	w.rasterize()
-	w.SetAlpha(255)
+	w.rasterizeUI()
+	w.img.Refresh()
 	w.Refresh()
 }
 
@@ -149,42 +161,63 @@ func (w *notificationDisplay) ClearText() {
 }
 
 func (w *notificationDisplay) SetAlpha(a uint8) {
-	if w.destroyed.Load() || w.img == nil {
+	if w.destroyed.Load() || w.img == nil || w.activeTpl == nil {
 		return
 	}
-	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
-		JC.SetImageAlpha(nrgba, a)
+	if a == 255 {
+		w.img.Image = w.activeTpl
 		w.img.Refresh()
+		return
 	}
+
+	bounds := w.activeTpl.Bounds()
+	if w.fadeImg == nil || w.fadeImg.Bounds() != bounds {
+		w.fadeImg = image.NewNRGBA(bounds)
+	}
+	copy(w.fadeImg.Pix, w.activeTpl.Pix)
+	JC.SetImageAlpha(w.fadeImg, a)
+	w.img.Image = w.fadeImg
+	w.img.Refresh()
 }
 
 func (w *notificationDisplay) SetColor(col color.Color) {
 	if w.destroyed.Load() || w.img == nil {
 		return
 	}
-	if nrgba, ok := w.img.Image.(*image.NRGBA); ok && nrgba != nil {
-		JC.SetImageColor(nrgba, col)
+	w.color = col
+	clear(w.cache)
+	if w.text != JC.STRING_EMPTY {
+		w.rasterizeUI()
 		w.img.Refresh()
 	}
 }
 
-func (w *notificationDisplay) rasterize() {
+func (w *notificationDisplay) rasterizeUI() {
 	if w.destroyed.Load() || w.img == nil {
 		return
 	}
 
-	current, _ := w.img.Image.(*image.NRGBA)
-	dst := JC.RasterizeText(current, w.text, w.textStyle, w.textSize, fyne.TextAlignCenter, w.color)
-	if dst == nil {
-		return
+	key := notifyCacheKey{text: w.text, width: int(w.pSize.Width)}
+	tpl, ok := w.cache[key]
+	if !ok || tpl == nil {
+		tpl = JC.RasterizeText(nil, w.text, w.textStyle, w.textSize, fyne.TextAlignCenter, w.color)
+		if tpl == nil {
+			return
+		}
+		w.cache[key] = tpl
 	}
 
-	size := fyne.NewSize(float32(dst.Bounds().Dx()), float32(dst.Bounds().Dy()))
-	w.img.Image = dst
+	w.activeTpl = tpl
+	size := fyne.NewSize(float32(tpl.Bounds().Dx()), float32(tpl.Bounds().Dy()))
+	w.img.Image = tpl
 	w.cSize = size
 	w.img.SetMinSize(size)
 	w.img.Resize(size)
-	w.img.Refresh()
+}
+
+func (w *notificationDisplay) Hide() {
+	w.fadeID.Add(1)
+	w.BaseWidget.Hide()
 }
 
 func (w *notificationDisplay) Destroy() {
@@ -199,6 +232,9 @@ func (w *notificationDisplay) Destroy() {
 	}
 	fyne.Do(func() {
 		w.img = nil
+		w.activeTpl = nil
+		w.fadeImg = nil
+		clear(w.cache)
 	})
 }
 
@@ -218,6 +254,7 @@ func NewNotificationDisplay() *notificationDisplay {
 		textSize:  JC.UseTheme().Size(JC.SizeNotificationText),
 		textStyle: fyne.TextStyle{Bold: false},
 		padding:   10,
+		cache:     make(map[notifyCacheKey]*image.NRGBA, 32),
 		img:       canvas.NewImageFromImage(image.NewNRGBA(image.Rect(0, 0, 200, 18))),
 	}
 
